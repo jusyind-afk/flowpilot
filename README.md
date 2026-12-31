@@ -4,6 +4,8 @@
 
 Draw a small directed acyclic graph, run a message through it and inspect the output of each step. The hosted demo is a **browser simulator**, not a public inference endpoint. It does not need a key. The optional local Python service executes independent branches concurrently, streams node events and keeps revision history.
 
+![Support triage: the urgent path executes while the standard queue is skipped](preview.png)
+
 ## Try two paths in a minute
 
 1. Open **Support triage** and press **Run workflow**. The input contains `urgent`: the top path runs and the ordinary queue is marked `skipped`.

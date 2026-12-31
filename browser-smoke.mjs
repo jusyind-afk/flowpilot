@@ -22,6 +22,13 @@ try {
     if(!server) {
       for(const width of [1360,375]) {
         await page.setViewportSize({width,height:850});
+        await page.waitForFunction(()=>{
+          const frame=document.querySelector('main section').getBoundingClientRect();
+          return [...document.querySelectorAll('.react-flow__node')].every(el=>{
+            const r=el.getBoundingClientRect();
+            return r.width>0 && r.left>=frame.left && r.right<=frame.right && r.top>=frame.top && r.bottom<=frame.bottom;
+          });
+        });
         await page.screenshot({path:`preview-${width}.png`,fullPage:true});
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       }

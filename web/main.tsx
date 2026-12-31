@@ -51,6 +51,7 @@ function Editor(){
   const [ticks,log]=useState<Tick[]>([]), [result,show]=useState<string>(), [busy,run]=useState(false)
   const [provider,server]=useState(''),[notice,tell]=useState(''),[rows,list]=useState<RecordRow[]>()
   const file=useRef<HTMLInputElement>(null), flow=useReactFlow()
+  const canvas=useRef<HTMLElement>(null)
   const selected=nodes.find(n=>n.selected)?.data
   useEffect(()=>{
     if(['localhost','127.0.0.1'].includes(location.hostname)) api('info').then(r=>r.json()).then(r=>{if(['mock','ollama','openai'].includes(r.provider)) server(r.provider)}).catch(()=>{})
@@ -61,6 +62,13 @@ function Editor(){
     tell('');try{await fn()}catch(e){tell(String(e))}
   }
   function fit(){requestAnimationFrame(()=>requestAnimationFrame(()=>flow.fitView({padding:.12,maxZoom:1.15})))}
+  useEffect(()=>{
+    // React Flow fits the initial graph once. Refit after a responsive layout change,
+    // but leave user zoom and pan alone on ordinary node updates.
+    const observer=new ResizeObserver(fit)
+    observer.observe(canvas.current!)
+    return ()=>observer.disconnect()
+  },[flow])
   function load(g:Graph){
     validate(g);reset();title(g.name);setNodes(g.nodes.map(node));setEdges(g.edges.map(edge));fit()
   }
@@ -99,7 +107,7 @@ function Editor(){
     </header>
     <main><nav>{kinds.map(k=>{const Icon=icons[k];return <button className={k} key={k} disabled={busy||nodes.length>=32||(['input','output'].includes(k)&&nodes.some(n=>n.data.type===k))} onClick={()=>add(k)}><Icon/>{names[k]}<Plus size={13}/></button>})}
       <button title="Delete selection" disabled={busy||(!selected&&!edges.some(e=>e.selected))} onClick={()=>flow.deleteElements({nodes:nodes.filter(n=>n.selected),edges:edges.filter(e=>e.selected)})}><Trash2/></button></nav>
-      <section><Events.Provider value={ticks}><ReactFlow nodes={nodes} edges={edges} nodeTypes={types} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onDelete={reset}
+      <section ref={canvas}><Events.Provider value={ticks}><ReactFlow nodes={nodes} edges={edges} nodeTypes={types} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onDelete={reset}
         onConnect={c=>{reset();setEdges(es=>addEdge(edge({...c,branch:c.sourceHandle as Link['branch']}),es))}}
         isValidConnection={c=>edges.length<100&&c.source!==c.target&&!edges.some(e=>e.source===c.source&&e.target===c.target)}
         onNodeClick={()=>list(undefined)} deleteKeyCode={busy?null:['Backspace','Delete']} nodesConnectable={!busy} elementsSelectable={!busy} minZoom={.08} fitView fitViewOptions={{padding:.12,maxZoom:1.15}}>
