@@ -1,0 +1,24 @@
+*{box-sizing:border-box}
+body{font:14px/1.5 'Segoe UI',sans-serif;color:#142f4c;--line:#d8e3ee;--paper:#f3f8fc;--green:#00786e}
+.app{display:grid;height:100dvh;grid-template: auto minmax(0,1fr)/minmax(0,1fr) clamp(296px,24vw,390px)}
+header,nav,button,strong,b,i,h3,footer{display:flex;align-items:center;gap:8px}
+header{grid-column:1/-1;background:#142f4c;color:white;padding:15px 20px;flex-wrap:wrap}
+strong{font:700 22px Bahnschrift,sans-serif;letter-spacing:-1px;margin-right:16px}strong svg{color:#5be6c1}
+button,input,select,textarea{font:inherit;color:inherit;border:1px solid var(--line);background:white;border-radius:8px;padding:8px 10px}
+button,select,summary{cursor:pointer;font-weight:600}button{justify-content:center;font-size:13px;white-space:nowrap}
+button:disabled{opacity:.5;cursor:default}button:hover:not(:disabled),select:hover{border-color:#30b8a4;box-shadow:0 2px 8px #142f4c16}
+button svg{width:18px;height:19px}header :is(input,button,select){background:#203e5d;border-color:#ffffff25}header input{flex:1;min-width:110px;margin-right:auto;max-width:330px;font-weight:600}
+header .run{background:#5be6c1;color:#142f4c;padding-inline:18px}
+main{display:flex;flex-direction:column;background:var(--paper);min-width:0}nav,footer{padding:14px 18px;background:white;overflow:auto;border-bottom:1px solid var(--line)}nav button:last-child,footer span,h3 button{margin-left:auto}section{flex:1;min-height:0}footer{border-top:1px solid var(--line);font-size:12px;color:#526880}
+.input,.output,.done{--tone:var(--green)}.contains{--tone:#b65813}.template{--tone:#2265ac}.llm{--tone:#7745bd}
+nav svg:first-child{color:var(--tone)}nav svg+svg{width:13px;color:#678}
+.card{background:white;width:181px;padding:14px;border:1px solid #bdcede;border-radius:14px;box-shadow:0 5px 14px #142f4c13}
+i{padding:7px;border-radius:9px;background:color-mix(in srgb,var(--tone) 10%,white);color:var(--tone)}i svg{width:21px;height:21px}
+b{font-size:16px}.card p{margin:10px 0 6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#445c74}.contains p,.contains small{max-width:115px;display:block;overflow:hidden}
+small,pre,summary{font:12px/1.6 'Cascadia Mono',Consolas,monospace;overflow-wrap:anywhere}small{color:#526880}
+.card .react-flow__handle{width:13px;height:13px;border:2px solid white;box-shadow:0 0 0 1px var(--tone);background:var(--tone)}.card span{position:absolute;right:15px;top:-5px;color:var(--tone);font-weight:700;font-size:12px;pointer-events:none}.card .source:first-of-type{--tone:var(--green)}
+.selected .card,.card.running{outline:3px solid #2882cf}.card.done{outline:2px solid var(--green)}.skipped{opacity:.62}.react-flow__edge.selected path{stroke:#2265ac!important;stroke-width:5!important}
+aside{overflow:auto;padding:22px;border-left:1px solid var(--line)}h3{font-size:20px;margin:0 0 18px;justify-content:space-between;letter-spacing:-.5px}h3 small{color:var(--green);background:#ddf8ef;border-radius:6px;padding:4px 8px;letter-spacing:0}
+label{display:block;font-weight:600;margin:16px 0}textarea{display:block;width:100%;resize:vertical;margin-top:7px;font-weight:400}h4{border-top:1px solid var(--line);padding-top:18px;margin:20px 0 10px}aside p{color:#526880;font-size:13px}
+pre{white-space:pre-wrap;background:var(--paper);border-radius:9px;padding:14px}pre[role]{background:#fff1da}summary{padding:6px 0;font-size:13px}summary span{float:right;color:var(--tone)}summary:hover{background:var(--paper)}
+@media(max-width:900px){.app{grid-template:auto 57dvh auto/100%;height:auto}header,nav,footer{padding:9px;gap:5px}header input{max-width:none;width:40%}strong{margin:0}button{padding:8px}aside{border:none;padding:15px}footer{font-size:11px}header .run{padding-inline:9px;margin-left:auto}}

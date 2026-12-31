@@ -1,0 +1,9 @@
+*
+!app.py
+!engine.py
+!providers.py
+!storage.py
+!telemetry.py
+!requirements.txt
+!docs/
+!docs/**

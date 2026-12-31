@@ -1,0 +1,11 @@
+services:
+  flowpilot:
+    build: .
+    ports:
+      - "127.0.0.1:8100:8100"
+    volumes:
+      - runs:/data
+    environment:
+      FLOWPILOT_PROVIDER: mock
+volumes:
+  runs:

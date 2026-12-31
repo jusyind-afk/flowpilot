@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.venv/
+node_modules/
+*.tsbuildinfo
+.env*
+*.sqlite*
+data/
+*.db*
+preview-*.png
+.DS_Store
+.vscode/
