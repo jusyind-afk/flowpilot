@@ -46,11 +46,23 @@ try {
     assert.equal(await output.textContent(),'[mock] Find risks: Routine\n[mock] Next actions: Routine');
     await page.setInputFiles('input[type=file]',{name:'route.json',mimeType:'application/json',buffer:json});
     await page.locator('.react-flow__node[data-id=priority]').waitFor();
-    if(server) {
+    {
       await page.click('[title="Save revision"]');
       await page.getByText(/Saved version/).waitFor();
+      await page.selectOption('[aria-label=Examples]','retrieve');
+      await page.locator('.card.retrieve').waitFor();
+      await page.click('button.run');
+      await output.filter({hasText:'[1] reset.md:1-3'}).waitFor();
+      assert.match(await output.textContent(), /15 minutes/);
+      await page.locator('aside summary.done time').first().waitFor();
+      await page.click('[title="Dark theme"]');
+      await page.click('[title="中文"]');
+      await page.locator('.app.night[lang="zh-CN"]').waitFor();
+      await page.click('[title="English"]');
       await page.click('[title="Versions and runs"]');
       await page.locator('aside details').first().waitFor();
+      await page.click('[title="Compare with editor"]');
+      await page.getByTestId('diff').filter({hasText:'Support triage'}).waitFor();
       await page.getByRole('button',{name:/Support triage · v/}).first().click();
       await output.waitFor();
     }

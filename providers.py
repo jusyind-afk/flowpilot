@@ -1,4 +1,4 @@
-"""Environment-selected model adapters; no request-controlled credentials or URLs."""
+"""Model and retrieval adapters; no request-controlled credentials or URLs."""
 
 import asyncio
 import json
@@ -7,6 +7,8 @@ import time
 from contextlib import suppress
 
 import httpx
+
+QUERY_LIMIT = 500
 
 
 def selected():
@@ -17,15 +19,44 @@ def selected():
 
 
 async def _post(url, body, headers):
-    async with httpx.AsyncClient(timeout=60, trust_env=False) as client:
+    async with httpx.AsyncClient(timeout=60, trust_env=False, follow_redirects=False) as client:
         async with client.stream("POST", url, json=body, headers=headers) as response:
             response.raise_for_status()
             data = bytearray()
             async for chunk in response.aiter_bytes():
                 if len(data) + len(chunk) > 1024 * 1024:
-                    raise ValueError("Oversized model response")
+                    raise ValueError("Oversized response")
                 data.extend(chunk)
             return json.loads(data)
+
+
+class RetrievalError(RuntimeError):
+    """Safe to report without disclosing a query or server response."""
+
+
+async def retrieve(query: str) -> str:
+    if not query.strip() or len(query) > QUERY_LIMIT:
+        raise RetrievalError(f"RAGForge requires a non-empty query of at most {QUERY_LIMIT} characters.")
+    try:
+        async with asyncio.timeout(10):
+            hits = await _post("http://127.0.0.1:8200/api/search", {"query": query, "k": 3}, {})
+        if not isinstance(hits, list) or len(hits) > 3:
+            raise ValueError
+        passages = []
+        for i, hit in enumerate(hits, 1):
+            source, text = hit["source"], hit["text"]
+            start, end = hit["start_line"], hit["end_line"]
+            if (not isinstance(source, str) or not isinstance(text, str)
+                    or type(start) is not int or type(end) is not int or not 1 <= start <= end):
+                raise ValueError
+            passages.append(f"[{i}] {source}:{start}-{end}\n{text}")
+        result = "\n\n".join(passages) or "No matching passages."
+        result.encode("utf-8")
+        return result
+    except (httpx.RequestError, TimeoutError):
+        raise RetrievalError("RAGForge unavailable. Start it on 127.0.0.1:8200 and try again.") from None
+    except (httpx.HTTPStatusError, ValueError, TypeError, KeyError, RecursionError):
+        raise RetrievalError("RAGForge rejected the query or returned an invalid response.") from None
 
 
 async def _generate(provider, model, prompt):

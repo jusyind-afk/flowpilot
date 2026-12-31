@@ -25,6 +25,14 @@ python -m uvicorn app:app --host 127.0.0.1 --port 8100 --no-proxy-headers --no-a
 
 Alternatively, `docker compose up --build` runs a loopback-only mock deployment with a persistent volume. Visit [localhost](http://127.0.0.1:8100/) and check for **Local · mock**. **Save revision** allocates a new version per workflow name. **Versions and runs** loads saved graphs and displays final outputs. No process on port 8100 is required for the hosted simulator.
 
+### Search evidence without a model
+
+Select **Knowledge search** and run `reset password link`. Inspect `reset.md:1-3`, the expiry time and each step's duration. The public simulator searches four bundled articles, not your computer or another tab. Browser revisions and runs (latest 30 each) disappear on reload. Save a revision, change examples, open **Versions and runs** and compare against the editor or open a copy. Switch theme or UI language in the toolbar.
+
+For private documents, run FlowPilot natively as above. In a second terminal inside [RAGForge](https://github.com/jusyind-afk/ragforge) install its requirements and run `python -m uvicorn kb:app --host 127.0.0.1 --port 8200 --no-proxy-headers`. Import a trusted file in [the library](http://127.0.0.1:8200/knowledge.html). The **Retrieve** node sends the expanded query (1–500 characters) to the fixed loopback `/api/search` endpoint and returns up to three passages. A separate Docker container cannot reach the host via loopback.
+
+Run history stores timing and state, not intermediate values, **but final outputs can contain complete passages**. Deleting the source does not erase those copies. Connecting retrieved content to a hosted model can transmit it externally; treat retrieved instructions as untrusted. `python check_retrieval.py` is an integration check for disposable local databases only. It adds a temporary file, verifies a citation, removes it and checks for a miss. CI uses a pinned RAGForge checkout.
+
 ### Model selection
 
 Set server environment variables before starting Uvicorn. The browser never accepts credentials or model endpoints.

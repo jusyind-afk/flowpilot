@@ -10,7 +10,7 @@ button:disabled{opacity:.5;cursor:default}button:hover:not(:disabled),select:hov
 button svg{width:18px;height:19px}header :is(input,button,select){background:#203e5d;border-color:#ffffff25}header input{flex:1;min-width:110px;margin-right:auto;max-width:330px;font-weight:600}
 header .run{background:#5be6c1;color:#142f4c;padding-inline:18px}
 main{display:flex;flex-direction:column;background:var(--paper);min-width:0}nav,footer{padding:14px 18px;background:white;overflow:auto;border-bottom:1px solid var(--line)}nav button:last-child,footer span,h3 button{margin-left:auto}section{flex:1;min-height:0}footer{border-top:1px solid var(--line);font-size:12px;color:#526880}
-.input,.output,.done{--tone:var(--green)}.contains{--tone:#b65813}.template{--tone:#2265ac}.llm{--tone:#7745bd}
+.input,.output,.done{--tone:var(--green)}.contains{--tone:#b65813}.template{--tone:#2265ac}.llm{--tone:#7745bd}.retrieve{--tone:#007494}.error{--tone:#ba3949}
 nav svg:first-child{color:var(--tone)}nav svg+svg{width:13px;color:#678}
 .card{background:white;width:181px;padding:14px;border:1px solid #bdcede;border-radius:14px;box-shadow:0 5px 14px #142f4c13}
 i{padding:7px;border-radius:9px;background:color-mix(in srgb,var(--tone) 10%,white);color:var(--tone)}i svg{width:21px;height:21px}
@@ -21,5 +21,22 @@ small,pre,summary{font:12px/1.6 'Cascadia Mono',Consolas,monospace;overflow-wrap
 aside{overflow:auto;padding:22px;border-left:1px solid var(--line)}h3{font-size:20px;margin:0 0 18px;justify-content:space-between;letter-spacing:-.5px}h3 small{color:var(--green);background:#ddf8ef;border-radius:6px;padding:4px 8px;letter-spacing:0}
 label{display:block;font-weight:600;margin:16px 0}textarea{display:block;width:100%;resize:vertical;margin-top:7px;font-weight:400}h4{border-top:1px solid var(--line);padding-top:18px;margin:20px 0 10px}aside p{color:#526880;font-size:13px}
 pre{white-space:pre-wrap;background:var(--paper);border-radius:9px;padding:14px}pre[role]{background:#fff1da}summary{padding:6px 0;font-size:13px}summary span{float:right;color:var(--tone)}summary:hover{background:var(--paper)}
+:focus-visible{outline:3px solid #2882cf;outline-offset:2px}
+aside,input[type=search]{min-width:0}input[type=search]{width:100%}
+.revision{display:grid;grid-template-columns:1fr auto auto;gap:5px;margin-bottom:6px}
+.revision button:first-child{white-space:normal;overflow-wrap:anywhere;text-align:left;justify-content:start}
+button[aria-pressed=true]{color:var(--green);border-color:currentColor}
+del,ins{text-decoration:none}del{color:#ba3949}ins{color:var(--green)}
+.trace summary{display:flex;align-items:center;gap:5px;font-size:12px;padding:4px 0}
+.trace summary:before{content:'▸';color:#7890ac}.trace details[open] summary:before{content:'▾'}
+.trace span{margin-left:auto;flex:none}time{font-size:11px;white-space:nowrap}
+.trace time{min-width:68px;text-align:right;background:linear-gradient(currentColor,currentColor) left bottom no-repeat;color:var(--tone)}
+.night{color-scheme:dark;--line:#39516a;--paper:#102236;--green:#5be6c1;color:#e7f0fa;background:#162c42}
+.night :is(nav,footer,.card,aside button,aside input,textarea,aside select,nav button,pre[role]){background:#203e5d;border-color:var(--line)}
+.night .react-flow.dark{background:var(--paper)}.night :is(small,p,footer,nav svg+svg){color:#b7cce1}
+.night :is(i,h3 small){background:#102236}.night h3 small{color:var(--green)}
+.night .template{--tone:#82c1ff}.night .retrieve{--tone:#60d7f4}.night .llm{--tone:#d2afff}.night .contains{--tone:#ffb777}
+.night .error{--tone:#ffa7b0}.night del{color:#ffa7b0}
+@media(max-width:1160px){nav button{padding-inline:7px;gap:5px}nav svg+svg{display:none}}
 @media(max-width:900px){.app{grid-template:auto 57dvh auto/100%;height:auto}header,nav,footer{padding:9px;gap:5px}header input{max-width:none;width:40%}strong{margin:0}button{padding:8px}aside{border:none;padding:15px}footer{font-size:11px}header .run{padding-inline:9px;margin-left:auto}}
 @media(max-width:540px){header strong{font-size:19px;margin-right:8px}header select{width:96px;padding:8px 4px}header .run{font-size:12px}nav{flex-wrap:wrap;overflow:visible}nav button{font-size:12px;padding:6px;gap:4px}nav svg+svg{display:none}footer span{display:none}.app{grid-template-rows:auto max(370px,49dvh) auto}}

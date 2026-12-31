@@ -25,6 +25,14 @@ python -m uvicorn app:app --host 127.0.0.1 --port 8100 --no-proxy-headers --no-a
 
 也可以用 `docker compose up --build` 启动仅绑定回环地址、带持久卷的模拟服务。打开 [本地编辑器](http://127.0.0.1:8100/)，确认显示 **Local · mock**。点击 **Save revision** 按名称保存新版本，点击 **Versions and runs** 载入已有版本或查看最终输出。
 
+## 不用模型，直接检索原文
+
+选择 **Knowledge search**，运行 `reset password link`，核对 `reset.md:1-3`、有效期和节点耗时。在线版只搜内置的四篇文章，不会读取你的电脑或另一个标签页。浏览器版本与运行历史各保留最近 30 条，刷新即清空。保存一个版本，切换示例，再打开 **Versions and runs**，可以与当前编辑器对比或打开副本。工具栏可切换深色和中文界面。
+
+要搜自己的文档，按上文直接在本机启动 FlowPilot。在另一个终端进入 [RAGForge](https://github.com/jusyind-afk/ragforge)，安装其依赖，运行 `python -m uvicorn kb:app --host 127.0.0.1 --port 8200 --no-proxy-headers`。在[知识库](http://127.0.0.1:8200/knowledge.html)导入可信文件。检索节点将替换变量后的查询（1–500 字符）发送到固定回环地址的 `/api/search`，返回最多三段原文。独立 Docker 容器的回环地址不能访问宿主机。
+
+历史事件只记状态、耗时等元数据，不记中间值，**最终输出仍可能包含整段原文**，删除源文档不会清除这些副本。连接外部模型可能把检索内容发到外部；不要信任文档中的指令。仅在临时数据库中运行 `python check_retrieval.py`，它会新增文件、检查引用、删除文件并再次查询。CI 固定了联测使用的 RAGForge 提交。
+
 ## 模型与观测
 
 启动前通过服务端环境变量 `FLOWPILOT_PROVIDER` 选择模型。浏览器不接收密钥或自定义模型地址。

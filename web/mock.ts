@@ -1,9 +1,10 @@
-export const kinds = ['input','contains','template','llm','output'] as const
+import {retrieve} from './retrieve.ts'
+export const kinds = ['input','contains','template','retrieve','llm','output'] as const
 export type Kind = typeof kinds[number]
 export type Step = {id:string,type:Kind,text:string,x:number,y:number,retries?:number}
 export type Link = {source:string,target:string,branch?:'yes'|'no'}
 export type Graph = {name:string,nodes:Step[],edges:Link[]}
-export type Tick = {node:string,status:string,value?:string,attempt:number}
+export type Tick = {node:string,status:string,value?:string,attempt:number,elapsed_ms?:number}
 export const route:Graph = {
   name:'Support triage',
   nodes:[
@@ -17,6 +18,11 @@ export const route:Graph = {
 export const brief:Graph = {
   name:'Daily brief',nodes:[route.nodes[0],{id:'brief',type:'llm',text:'Write a daily brief about {{input}}',x:290,y:130},{...route.nodes[4],x:580}],
   edges:[{source:'ticket',target:'brief'},{source:'brief',target:'reply'}]
+}
+export const retrieval:Graph = {
+  name:'Knowledge search',
+  nodes:[route.nodes[0],{id:'search',type:'retrieve',text:'{{input}}',x:290,y:130},{...route.nodes[4],x:580}],
+  edges:[{source:'ticket',target:'search'},{source:'search',target:'reply'}]
 }
 export const parallel:Graph = {
   name:'Parallel review',
@@ -70,19 +76,23 @@ export async function mock(g:Graph,input:string,emit:(t:Tick)=>Promise<void>){
   check(length(input)<=4000,'Input exceeds 4000 characters')
   const results=new Map<string,{value:string,branch?:string}>()
   for(const n of validate(g)){
-    const tick=(status:string,value?:string)=>emit({node:n.id,status,attempt:1,...(value===undefined?{}:{value})})
+    let start=performance.now()
+    const tick=(status:string,value?:string)=>emit({node:n.id,status,attempt:1,
+      ...(status==='running'?{}:{elapsed_ms:performance.now()-start}),...(value===undefined?{}:{value})})
     const values=g.edges.filter(e=>e.target===n.id&&results.has(e.source)&&results.get(e.source)?.branch===e.branch).map(e=>results.get(e.source)!.value)
     if(!values.length&&n.type!=='input'){await tick('skipped');continue}
     await tick('running')
+    start=performance.now() // exclude playback delay
     try{
       let value=n.type==='input'?input:values.join('\n')
       const limit=()=>check(length(value)<=16000,`Too much text at ${n.id}`)
       limit()
-      if(n.type==='llm'||n.type==='template'){
+      if(n.type==='llm'||n.type==='template'||n.type==='retrieve'){
         const parts=(n.text||'{{input}}').split('{{input}}')
         check((parts.length-1)*length(value)<=16000,`Too much text at ${n.id}`)
         value=(n.type==='llm'?'[mock] ':'')+parts.join(value)
         limit()
+        if(n.type==='retrieve'){value=retrieve(value);limit()}
       }
       results.set(n.id,{value,branch:n.type==='contains'?(value.includes(n.text)?'yes':'no'):undefined})
       await tick('done',value)

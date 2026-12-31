@@ -4,6 +4,9 @@ import asyncio
 import re
 from collections.abc import Awaitable, Callable
 from graphlib import CycleError, TopologicalSorter
+from time import monotonic_ns
+
+import providers
 
 
 _ID = re.compile(r"[a-zA-Z][a-zA-Z0-9_-]{0,31}")
@@ -33,7 +36,7 @@ def validate(graph: dict):
         key, kind, text = node["id"], node["type"], node["text"]
         _check(isinstance(key, str) and _ID.fullmatch(key) and key not in by_id,
                "Invalid or duplicate node ID")
-        _check(kind in ("input", "template", "llm", "contains", "output"), "Invalid node type")
+        _check(kind in ("input", "template", "retrieve", "llm", "contains", "output"), "Invalid node type")
         _check(isinstance(text, str) and len(text) <= 4000, "Invalid node text")
         _check(kind != "contains" or text, "Expected non-empty contains text")
         for coord in (node["x"], node["y"]):
@@ -82,17 +85,19 @@ def _bounded(value: str) -> str:
     return value
 
 
-def _render(text: str, value: str) -> str:
+def _render(text: str, value: str, *, query: bool = False) -> str:
     template = text or _TOKEN
     # Check expansion before allocating a potentially much larger string.
     size = len(template) + template.count(_TOKEN) * (len(value) - len(_TOKEN))
+    if query and size > providers.QUERY_LIMIT:
+        raise providers.RetrievalError(f"RAGForge queries cannot exceed {providers.QUERY_LIMIT} characters.")
     if size > _LIMIT:
         raise RuntimeError("Prompt too long")
     return template.replace(_TOKEN, value)
 
 
 async def execute(graph: dict, user_input: str, llm: Callable[[str], Awaitable[str]],
-                  emit: Callable[[dict], Awaitable[None]]) -> str:
+                  emit: Callable[[dict], Awaitable[None]], *, timed: bool = False) -> str:
     plan = validate(graph)
     _check(isinstance(user_input, str) and len(user_input) <= 4000, "Invalid user input")
     tasks = {}
@@ -102,6 +107,8 @@ async def execute(graph: dict, user_input: str, llm: Callable[[str], Awaitable[s
         attempt = 1
 
         async def event(status, **fields):
+            if timed and status in ("done", "skipped", "error"):
+                fields["elapsed_ms"] = (monotonic_ns() - started) // 1_000_000
             await emit({"node": key, "status": status, "attempt": attempt, **fields})
 
         active = []
@@ -109,6 +116,7 @@ async def execute(graph: dict, user_input: str, llm: Callable[[str], Awaitable[s
             value, selected = await tasks[source]
             if value is not None and branch == selected:
                 active.append(value)
+        started = monotonic_ns()  # Exclude time waiting on dependencies.
         if parents and not active:
             await event("skipped")
             return None, None
@@ -119,9 +127,11 @@ async def execute(graph: dict, user_input: str, llm: Callable[[str], Awaitable[s
             value = user_input if kind == "input" else _bounded("\n".join(active))
             if kind == "contains":
                 selected = "yes" if text in value else "no"
-            elif kind in ("template", "llm"):
-                value = _render(text, value)
-            if kind == "llm":
+            elif kind in ("template", "retrieve", "llm"):
+                value = _render(text, value, query=kind == "retrieve")
+            if kind == "retrieve":
+                value = _bounded(await providers.retrieve(value))
+            elif kind == "llm":
                 attempts = 1 + node.get("retries", 0)
                 for attempt in range(1, attempts + 1):
                     if attempt > 1:
@@ -145,7 +155,10 @@ async def execute(graph: dict, user_input: str, llm: Callable[[str], Awaitable[s
         async with asyncio.TaskGroup() as group:
             for node, parents in plan:
                 tasks[node["id"]] = group.create_task(run(node, parents))
-    except ExceptionGroup:
+    except ExceptionGroup as errors:
+        for error in errors.exceptions:
+            if isinstance(error, providers.RetrievalError):
+                raise error from None
         raise RuntimeError("Workflow execution failed") from None
     output = plan[-1][0]["id"]
     return tasks[output].result()[0]

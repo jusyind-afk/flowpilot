@@ -96,6 +96,13 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.events[-1], dict(node="o", status="done", attempt=1, value=result))
         model.assert_awaited_once_with("Y:Cat")
 
+    async def test_opt_in_timing_includes_skipped_nodes(self):
+        await execute(branch_graph(), "cat", AsyncMock(), self.emit, timed=True)
+        skipped = [e for e in self.events if e["status"] == "skipped"]
+        self.assertEqual({e["node"] for e in skipped}, {"y", "m"})
+        for event in skipped:
+            self.assertGreaterEqual(event["elapsed_ms"], 0)
+
     async def test_ready_descendant_unblocks_slow_sibling_and_join_uses_edge_order(self):
         started, release = asyncio.Event(), asyncio.Event()
 

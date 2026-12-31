@@ -5,6 +5,7 @@ import os
 import re
 import sqlite3
 from pathlib import Path
+from time import monotonic_ns
 
 import anyio
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -114,12 +115,15 @@ class RunStream(Response):
 
     async def __call__(self, scope, receive, send):
         writer = anyio.Lock()  # Independent branches can emit concurrently.
+        events = []
 
         async def emit(event):
             body = f"data: {json.dumps(event)}\n\n".encode()
             try:
                 async with writer:
                     await send({"type": "http.response.body", "body": body, "more_body": True})
+                    if "node" in event:
+                        events.append(event)
             except OSError:
                 group.cancel_scope.cancel()
             await anyio.sleep(0)
@@ -132,14 +136,20 @@ class RunStream(Response):
         await send({"type": "http.response.start", "status": 200, "headers": self.raw_headers})
         async with anyio.create_task_group() as group:
             group.start_soon(disconnect)
+            started = monotonic_ns()
             try:
-                output = await engine.execute(self.graph, self.text, providers.complete, emit)
+                output = await engine.execute(self.graph, self.text, providers.complete, emit, timed=True)
                 event = {"status": "complete", "value": output}
+            except providers.RetrievalError as exc:
+                output = ""
+                event = {"status": "failed", "message": str(exc)}
             except Exception:
                 output = ""
                 event = {"status": "failed", "message": "Workflow execution failed"}
+            duration_ms = (monotonic_ns() - started) // 1_000_000
             try:
-                run_id = await persist(storage.save_run, self.graph["name"], event["status"], output)
+                run_id = await persist(storage.save_run, self.graph["name"], event["status"], output,
+                                       events, duration_ms)
                 if event["status"] == "complete":
                     event["run_id"] = run_id
             except HTTPException:

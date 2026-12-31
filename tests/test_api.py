@@ -1,8 +1,10 @@
 import asyncio
 import json
 import os
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -20,6 +22,12 @@ GRAPH = {
     "edges": [{"source": "input", "target": "llm"}, {"source": "llm", "target": "output"}],
 }
 BODY = {"graph": GRAPH, "input": "line one\n\ndata: user text"}
+
+
+def retrieval_body(text="{{input}}"):
+    first, middle, last = GRAPH["nodes"]
+    nodes = [first, {**middle, "type": "retrieve", "text": text}, last]
+    return {"graph": {**GRAPH, "nodes": nodes}, "input": "reset password link"}
 
 
 def events(response):
@@ -108,10 +116,87 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent[-1], {"node": "llm", "status": "running", "attempt": 1})
         self.assertFalse(storage.runs())
 
+    async def test_retrieval_and_trace(self):
+        hits = [{"source": "doc.md", "start_line": 1, "end_line": 2, "text": "Alpha\nBeta"},
+                {"source": "guide", "start_line": 5, "end_line": 5, "text": "Gamma"}]
+        requests = []
+
+        def search(request):
+            requests.append(request)
+            return httpx.Response(200, json=hits)
+
+        transport = httpx.MockTransport(search)
+        client = httpx.AsyncClient
+        with patch("providers.httpx.AsyncClient", side_effect=lambda **kw: client(transport=transport, **kw)) as factory, \
+                patch("providers.complete") as model:
+            result = await self.client.post("/api/run", json=retrieval_body("find {{input}}"))
+            model.assert_not_awaited()
+        self.assertFalse(factory.call_args.kwargs["trust_env"])
+        self.assertFalse(factory.call_args.kwargs["follow_redirects"])
+        request, = requests
+        self.assertEqual((request.method, str(request.url)), ("POST", "http://127.0.0.1:8200/api/search"))
+        self.assertEqual(json.loads(request.content), {"query": "find reset password link", "k": 3})
+        stream = events(result)
+        self.assertEqual(stream[-1]["value"], "[1] doc.md:1-2\nAlpha\nBeta\n\n[2] guide:5-5\nGamma")
+        row, = (await self.client.get("/api/runs")).json()
+        self.assertGreaterEqual(row["duration_ms"], 0)
+        self.assertEqual(row["events"], [{k: v for k, v in e.items() if k != "value"} for e in stream[:-1]])
+        self.assertNotIn("reset password", json.dumps(row))
+        for event in row["events"]:
+            if event["status"] == "done":
+                self.assertTrue(0 <= event["elapsed_ms"] <= row["duration_ms"])
+
+    async def test_retrieval_failures_and_limits(self):
+        with patch("providers._post", side_effect=httpx.ConnectError("secret")) as post:
+            failed = await self.client.post("/api/run", json=retrieval_body())
+            post.assert_awaited_once()
+            post.reset_mock()
+            for text in (" ", "x" * 501, "{{input}}" * 30):
+                result = await self.client.post("/api/run", json=retrieval_body(text))
+                self.assertIn("500", events(result)[-1]["message"])
+            expanded = {**retrieval_body("{{input}}" * 5), "input": "x" * 4000}
+            result = await self.client.post("/api/run", json=expanded)
+            self.assertIn("500", events(result)[-1]["message"])
+            body = retrieval_body()
+            body["graph"]["nodes"][1]["url"] = "https://example.org"
+            self.assertEqual((await self.client.post("/api/run", json=body)).status_code, 422)
+            post.assert_not_awaited()
+        self.assertNotIn("secret", failed.text)
+        self.assertIn("127.0.0.1:8200", events(failed)[-1]["message"])
+        for row in storage.runs():
+            self.assertEqual((row["status"], row["output"]), ("failed", ""))
+            self.assertNotIn("reset password", json.dumps(row))
+            self.assertEqual(row["events"][-1]["status"], "error")
+            self.assertGreaterEqual(row["events"][-1]["elapsed_ms"], 0)
+
+    async def test_literal_search_empty_and_invalid_results(self):
+        with patch("providers._post", side_effect=[[], [{}]]) as post:
+            body = retrieval_body("q" * 500)
+            result = await self.client.post("/api/run", json=body)
+            self.assertEqual(post.await_args.args[1]["query"], "q" * 500)
+            self.assertEqual(events(result)[-1]["value"], "No matching passages.")
+            result = await self.client.post("/api/run", json=body)
+            self.assertEqual(events(result)[-1]["status"], "failed")
+
+    async def test_legacy_runs_and_trace_pruning(self):
+        with closing(sqlite3.connect(os.environ["FLOWPILOT_DB"])) as db, db:
+            db.execute("CREATE TABLE runs (id TEXT PRIMARY KEY, name TEXT, status TEXT, created_at TEXT, output TEXT)")
+            db.execute("INSERT INTO runs VALUES ('old', 'Brief', 'complete', 'yesterday', 'legacy')")
+        await self.client.post("/api/run", json=BODY)
+        current, legacy = (await self.client.get("/api/runs")).json()
+        self.assertEqual(legacy["output"], "legacy")
+        self.assertNotIn("events", legacy)
+        self.assertIn("events", current)
+        for i in range(30):
+            await asyncio.to_thread(storage.save_run, "Brief", "complete", str(i))
+        with storage.database() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM run_traces").fetchone()[0], 0)
+
     async def test_sanitized_failure(self):
         with patch.dict(os.environ, FLOWPILOT_PROVIDER="openai", OPENAI_API_KEY="secret"), \
-                patch("providers._post", side_effect=ValueError("secret")):
+                patch("providers._post", side_effect=ValueError("secret")) as post:
             result = await self.client.post("/api/run", json=BODY)
+            post.assert_awaited_once()
         self.assertEqual(events(result)[-1]["status"], "failed")
         self.assertNotIn("secret", result.text)
         row, = storage.runs()
