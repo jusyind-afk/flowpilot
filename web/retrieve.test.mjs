@@ -8,4 +8,6 @@ test('retrieval returns line references and preserves document text',()=>{
   assert.equal(retrieve('nonsenseword'), 'No matching passages.')
   assert.throws(()=>retrieve(' '.repeat(12)))
   assert.throws(()=>retrieve('a'.repeat(501)))
+  assert.throws(()=>retrieve('a'.repeat(500)+' '))
+  assert.doesNotThrow(()=>retrieve('🍏'.repeat(500)))
 })
