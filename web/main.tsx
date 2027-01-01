@@ -7,6 +7,7 @@ import './style.css'
 import {kinds,validate,mock,route,brief,parallel,retrieval,type Graph,type Tick,type Step,type Kind,type Link} from './mock.ts'
 import {Chinese,Library,Trace,type RecordRow} from './inspect.tsx'
 import {Jobs} from './jobs.tsx'
+import type {Submission} from './submit.ts'
 
 const icons={input:ArrowRightFromLine,output:ArrowRightToLine,contains:Split,template:Braces,llm:Sparkles,retrieve:Search}
 const labels=(zh:boolean)=>zh?{input:'输入',output:'输出',llm:'大模型',contains:'包含',template:'模板',retrieve:'检索'}:{input:'Input',output:'Output',llm:'LLM',contains:'Contains',template:'Template',retrieve:'Retrieve'}
@@ -55,6 +56,8 @@ function Editor(){
   const [name,title]=useState(route.name), [input,write]=useState('An urgent issue with my account.')
   const [ticks,log]=useState<Tick[]>([]), [result,show]=useState<string>(), [busy,run]=useState(false)
   const [provider,server]=useState(''),[notice,tell]=useState(''),[rows,list]=useState<RecordRow[]|'jobs'>()
+  // Keep an unresolved submission across panel changes, never across page loads.
+  const [submission,setSubmission]=useState<Submission>()
   const file=useRef<HTMLInputElement>(null), flow=useReactFlow()
   const canvas=useRef<HTMLElement>(null)
   const selected=nodes.find(n=>n.selected)?.data
@@ -160,7 +163,8 @@ function Editor(){
     </main>
     <aside>
       {notice&&<pre role="status">{notice}</pre>}
-      {rows==='jobs'?<Jobs provider={provider} graph={graph} input={input} write={value=>{log([]);show(undefined);write(value)}} close={()=>list(undefined)}/>
+      {rows==='jobs'?<Jobs provider={provider} graph={graph} input={input} submission={submission} setSubmission={setSubmission}
+        write={value=>{log([]);show(undefined);write(value)}} close={()=>list(undefined)}/>
       :rows?<Library rows={rows} editor={graph} load={g=>act(async()=>load(g))} close={()=>list(undefined)} local={!!provider}/>:selected?<>
         <h3>{names[selected.type]} {zh?'设置':'settings'}<button title={zh?'关闭':'Close'} onClick={deselect}><X/></button></h3><small>{selected.id}</small>
         {['input','output'].includes(selected.type)?<p>{selected.type==='input'?(zh?'从测试输入开始。':'Starts with your test input.'):(zh?'按连接顺序返回有效输入。':'Returns active inputs in connection order.')}</p>:<><label>{selected.type==='contains'?(zh?'匹配文本（区分大小写）':'Match text (case-sensitive)'):selected.type==='retrieve'?(zh?'查询 · 替换 {{input}} 后为 1–500 字符':'Query · 1–500 characters after expanding {{input}}'):(zh?'提示词 · 用 {{input}} 引用上游文本':'Prompt · use {{input}} for upstream text')}<textarea rows={6} value={selected.text} maxLength={4000} onChange={e=>edit({text:e.target.value})}/></label>

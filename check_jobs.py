@@ -2,25 +2,32 @@
 import argparse
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from urllib.error import HTTPError
 from urllib.request import build_opener, ProxyHandler, Request
 from uuid import uuid4
 
 
-def api(path='', *, body=None, method=None):
+def api(path='', *, body=None, method=None, key=None):
     request = Request('http://127.0.0.1:8100/api/' + path,
                       data=None if body is None else json.dumps(body).encode(),
                       headers={'Content-Type': 'application/json'}, method=method)
-    with build_opener(ProxyHandler({})).open(request, timeout=5) as response:
-        return json.load(response)
+    if key is not None:
+        request.add_header('Idempotency-Key', key)
+    with build_opener(ProxyHandler({})).open(request, timeout=10) as response:
+        job = json.load(response)
+        if key is None:
+            return job
+        return job, response.headers['Idempotency-Replayed']
 
 
-def submit(text, kinds=('input', 'llm', 'output'), **options):
+def submit(text, kinds=('input', 'llm', 'output'), *, key=None, **options):
     nodes = [dict(id=kind, type=kind, x=240*i, y=0, text='{{input}}' if i and i < len(kinds)-1 else '')
              for i, kind in enumerate(kinds)]
     edges = [dict(source=a, target=b) for a, b in zip(kinds, kinds[1:])]
     graph = dict(name='Queue check', nodes=nodes, edges=edges)
-    return api('jobs', body=dict(graph=graph, input=text, **options))
+    return api('jobs', body=dict(graph=graph, input=text, **options), key=key)
 
 
 def wait(job_id, seconds=20):
@@ -33,8 +40,34 @@ def wait(job_id, seconds=20):
     raise TimeoutError(f'Job {job_id} did not reach a terminal state')
 
 
+def check_replays():
+    key = uuid4().hex
+    start = Barrier(8, timeout=10)
+
+    def send(_):
+        start.wait()
+        return submit('same request', key=key, delay=300)
+
+    with ThreadPoolExecutor(8) as pool:
+        replies = list(pool.map(send, range(8)))
+    job, _ = replies[0]
+    assert all(row == job for row, _ in replies)
+    assert sorted(flag for _, flag in replies) == ['false'] + ['true'] * 7
+    try:
+        submit('changed request', key=key, delay=300)
+    except HTTPError as exc:
+        assert exc.code == 409
+    else:
+        raise AssertionError('Changed input accepted with a used key')
+    cancelled = api(f"jobs/{job['id']}", method='DELETE')
+    assert cancelled['state'] == 'cancelled'
+    assert submit('same request', key=key, delay=300) == (cancelled, 'true')
+    print('8 concurrent HTTP requests: 1 new job, 7 replays; conflict 409; cancellation preserved.')
+
+
 def check(*, retrieval=False):
     assert api('info')['provider'] == 'mock'
+    check_replays()
     marker = uuid4().hex
     pending = submit(marker, delay=300, priority=70)
     assert pending['state'] == 'queued' and pending['priority'] == 70

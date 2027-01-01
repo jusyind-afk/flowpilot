@@ -13,6 +13,11 @@
 .poll button{font-size:12px;padding-inline:6px;gap:5px}
 .poll svg{width:15px}
 .jobs [role=alert]{color:var(--failed);font-weight:600}
+.jobs .receipt{color:var(--green);font-weight:600}
+.jobs .retry{margin-top:12px;background:var(--paper);border-left:3px solid var(--wait);border-radius:8px;padding:12px;overflow-wrap:anywhere}
+.jobs .retry [role=alert]{color:var(--wait)}
+.jobs .retry p,.jobs .retry small{display:block;margin:6px 0 0}
+.jobs .retry button{width:100%;margin-top:8px;white-space:normal}
 .jobs [data-state=queued]{--phase:var(--wait)}
 .jobs [data-state=leased]{--phase:var(--active)}
 .jobs [data-state=done]{--phase:var(--green)}

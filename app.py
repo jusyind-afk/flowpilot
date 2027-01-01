@@ -11,6 +11,7 @@ import anyio
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from leasequeue import KeyConflict
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 
@@ -100,9 +101,10 @@ async def runs():
     return await persist(storage.runs)
 
 
-async def queue_response(operation):
+async def queue_response(operation, *, headers=None):
     def perform():
-        return JSONResponse(operation(jobs.open_queue()), headers={"Cache-Control": "no-store"})
+        data = operation(jobs.open_queue())
+        return JSONResponse(data, headers={"Cache-Control": "no-store", **(headers or {})})
 
     try:
         return await run_in_threadpool(perform)
@@ -112,6 +114,10 @@ async def queue_response(operation):
 
 @app.post("/api/jobs")
 async def enqueue(request: Request):
+    keys = request.headers.getlist("idempotency-key")
+    if len(keys) > 1 or (keys and not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", keys[0])):
+        raise HTTPException(422, "Invalid Idempotency-Key")
+    key = keys[0] if keys else None
     body = await read_json(request)
     try:
         if not isinstance(body, dict):
@@ -129,11 +135,22 @@ async def enqueue(request: Request):
     except RuntimeError:
         raise HTTPException(503, jobs.MOCK_ONLY) from None
 
+    headers = {}
+
     def submit(queue):
-        job_id = queue.enqueue(body, priority=priority, delay=delay, max_attempts=jobs.MAX_ATTEMPTS)
+        options = dict(priority=priority, delay=delay, max_attempts=jobs.MAX_ATTEMPTS)
+        if key is None:
+            job_id = queue.enqueue(body, **options)
+        else:
+            try:
+                receipt = queue.enqueue_once(body, key="flowpilot:" + key, **options)
+            except KeyConflict:
+                raise HTTPException(409, "Key already used for a different job") from None
+            job_id = receipt.id
+            headers["Idempotency-Replayed"] = "true" if receipt.replayed else "false"
         return jobs.public(queue.get(job_id))
 
-    return await queue_response(submit)
+    return await queue_response(submit, headers=headers)
 
 
 @app.get("/api/jobs")

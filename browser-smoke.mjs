@@ -96,17 +96,64 @@ try {
       await button('Resume updates').click();
       await page.fill('.jobs textarea','Routine');
       await page.fill('input[name=priority]','17');
-      async function enqueue(delay) {
+      const nextPost=()=>page.waitForResponse(r=>r.url().endsWith('/api/jobs')&&r.request().method()==='POST');
+      const key=request=>request.headers()['idempotency-key'];
+      async function enqueue(delay,previous) {
         await page.fill('input[name=delay]',String(delay));
-        const posted=page.waitForResponse(r=>r.url().endsWith('/api/jobs')&&r.request().method()==='POST');
+        const posted=nextPost();
         await button('Enqueue').click();
         const response=await posted;
         assert.ok(response.ok());
+        assert.equal(response.headers()['idempotency-replayed'],'false');
         const job=await response.json();
         assert.equal(job.priority,17);
+        if(previous){
+          assert.equal(response.request().postData(),previous.body);
+          assert.notEqual(key(response.request()),previous.key);
+          assert.notEqual(job.id,previous.job.id);
+        }
         return page.locator(`article[data-job="${job.id}"]`);
       }
-      const delayed=await enqueue(120);
+      // Let the real API commit, then drop the receipt before the editor sees it.
+      let lost;
+      const disconnect=async route=>{
+        const request=route.request();
+        if(request.method()!=='POST')return route.continue();
+        const response=await route.fetch();
+        lost={body:request.postData(),key:key(request),job:await response.json(),replay:response.headers()['idempotency-replayed']};
+        await route.abort('failed');
+      };
+      await page.route('**/api/jobs',disconnect);
+      await page.fill('input[name=delay]','120');
+      await button('Enqueue').click();
+      await button('Retry original submission').waitFor();
+      await page.unroute('**/api/jobs',disconnect);
+      assert.equal(lost.replay,'false');
+      assert.match(lost.key,/^[0-9a-f-]{36}$/);
+      await page.fill('.jobs textarea','Changed after losing the response');
+      await page.locator('.jobs h3 button').click();
+      await button('Jobs').click();
+      await page.click('[title="中文"]');
+      await button('重试原提交').waitFor();
+      assert.ok(await button('加入队列').isDisabled());
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await page.screenshot({path:'preview-jobs-retry.png',fullPage:true});
+      const replay=nextPost();
+      await button('重试原提交').click();
+      const response=await replay;
+      assert.equal(key(response.request()),lost.key);
+      assert.equal(response.request().postData(),lost.body);
+      assert.equal(response.headers()['idempotency-replayed'],'true');
+      assert.equal((await response.json()).id,lost.job.id);
+      await page.click('[title="English"]');
+      await page.getByText(`Already submitted · #${lost.job.id}`,{exact:true}).waitFor();
+      assert.equal(await page.inputValue('.jobs textarea'),'Changed after losing the response');
+      await page.fill('.jobs textarea','Routine');
+      await page.fill('input[name=priority]','17');
+      const delayed=await enqueue(120,lost);
+      const original=page.locator(`article[data-job="${lost.job.id}"]`);
+      await original.getByRole('button',{name:/Cancel job/}).click();
+      await original.getByText('Cancelled',{exact:true}).waitFor();
       await delayed.getByRole('button',{name:/Cancel job/}).click();
       await delayed.getByText('Cancelled',{exact:true}).waitFor();
       const complete=await enqueue(0);

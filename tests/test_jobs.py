@@ -42,6 +42,69 @@ class JobTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200)
         return response.json()
 
+    async def test_retry_after_lost_receipt_returns_one_job(self):
+        headers = {"Idempotency-Key": "lost-receipt-1"}
+        body = workflow()
+        first = await self.client.post("/api/jobs", headers=headers, json=body)
+        # Retry without knowing the original ID. Explicit defaults and JSON
+        # member order do not change the requested job.
+        retry = await self.client.post("/api/jobs", headers=headers, json={
+            "input": body["input"], "graph": body["graph"], "delay": 0, "priority": 0})
+        self.assertEqual((first.status_code, retry.status_code), (200, 200))
+        self.assertEqual(first.json()["id"], retry.json()["id"])
+        self.assertEqual(len(self.queue.recent()), 1)
+        self.assertEqual(first.headers["Idempotency-Replayed"], "false")
+        self.assertEqual(retry.headers["Idempotency-Replayed"], "true")
+
+    async def test_ambiguous_or_invalid_keys_never_submit(self):
+        name = "Idempotency-Key"
+        for headers in ([(name, "a"), (name, "b")], [(name, "")], [(name, " ")],
+                        [(name, "a,b")], [(name, "a b")], [(name, "x" * 129)]):
+            response = await self.client.post("/api/jobs", headers=headers, json=workflow())
+            self.assertEqual(response.status_code, 422)
+        self.assertEqual(self.queue.recent(), [])
+
+    async def test_same_key_different_job_is_a_private_conflict(self):
+        headers = {"Idempotency-Key": "intent:abc_123.X"}
+        body = {**workflow(), "priority": 2, "delay": 60}
+        first = await self.client.post("/api/jobs", headers=headers, json=body)
+        self.assertEqual(first.status_code, 200)
+        for change in ({"input": "edited"}, {"priority": 1}, {"delay": 0},
+                       {"graph": workflow("template")["graph"]}):
+            response = await self.client.post("/api/jobs", headers=headers, json={**body, **change})
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(response.json(), {"detail": "Key already used for a different job"})
+        listing = await self.client.get("/api/jobs")
+        self.assertEqual(listing.json(), [first.json()])
+        for response in (listing, first):
+            self.assertNotIn(headers["Idempotency-Key"], response.text)
+        cancelled = await self.client.delete(f"/api/jobs/{first.json()['id']}")
+        retry = await self.client.post("/api/jobs", headers=headers, json=body)
+        self.assertEqual(retry.json(), cancelled.json())
+        self.assertEqual(retry.json()["state"], "cancelled")
+        self.assertEqual(retry.headers["Idempotency-Replayed"], "true")
+
+    async def test_parallel_retries_done_snapshot_and_intentional_new_runs(self):
+        body = workflow()
+
+        async def post(key):
+            return await self.client.post("/api/jobs", headers={"Idempotency-Key": key}, json=body)
+
+        replies = await asyncio.gather(*(post("race") for _ in range(8)))
+        self.assertEqual({r.status_code for r in replies}, {200})
+        self.assertCountEqual([r.headers["Idempotency-Replayed"] for r in replies],
+                              ["false"] + ["true"] * 7)
+        job_id, = {r.json()["id"] for r in replies}
+        await worker.run(self.queue, once=True)
+        done = (await post("race")).json()
+        self.assertEqual((done["id"], done["state"], done["attempts"]), (job_id, "done", 1))
+        self.assertIsNone(self.queue.claim())
+        new = await post("Race")
+        self.assertEqual(new.headers["Idempotency-Replayed"], "false")
+        direct = [await self.client.post("/api/jobs", json=body) for _ in range(2)]
+        self.assertTrue(all("Idempotency-Replayed" not in r.headers for r in direct))
+        self.assertEqual(len({job_id, new.json()["id"], *(r.json()["id"] for r in direct)}), 4)
+
     async def test_lifecycle_and_privacy(self):
         body = workflow()
         body["graph"]["nodes"][1]["text"] = "fixed response"

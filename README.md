@@ -27,6 +27,8 @@ Alternatively, `docker compose up --build` runs a loopback-only mock deployment 
 
 ### Submit a job and close the tab
 
+**Upgrading an existing queue?** Stop the API and workers, back up the queue database, then update both processes together (rebuild both images for Compose). [LeaseQueue 0.3](https://github.com/jusyind-afk/leasequeue/releases/tag/v0.3.0) adds a column on first open. Do not use the new editor against an older API: it would ignore retry keys.
+
 Keep the local API running. From a second terminal in the same directory and environment, run `python worker.py --concurrency 2`. The Compose setup already runs both processes with one shared volume. Keep both in `mock` mode: queued workflows reject real model providers. The public Pages editor shows setup instructions only.
 
 1. In **Jobs**, enqueue the current workflow with a 60-second delay. Cancel it and check that the attempt count stays at zero.
@@ -41,13 +43,28 @@ GET /api/jobs/{id} ← state & result ───┘              DAG → mock / R
 
 | API | Contract |
 | --- | --- |
-| `POST /api/jobs` | Same `graph` and `input` as `/api/run`, optional integer `priority` (−100…100) and `delay` (0…3600 seconds). Each accepted submission creates a job. |
+| `POST /api/jobs` | Same `graph` and `input` as `/api/run`, optional integer `priority` (−100…100) and `delay` (0…3600 seconds). Without `Idempotency-Key`, each accepted submission creates a job. |
 | `GET /api/jobs` · `GET /api/jobs/{id}` | Latest 30 snapshots or one job. No lease token, graph or separate input field. |
 | `DELETE /api/jobs/{id}` | Revoke queued or active work. Does not erase data. Unknown ID: 404; terminal state: 409. |
 
 **Failure model.** Each worker process has 1–8 slots. A 15-second lease is renewed every 3 seconds. A handler error delays retries by 1 then 2 seconds. An abandoned lease becomes eligible at expiry. Claims consume the three-attempt budget, including crashes. The [queue](https://github.com/jusyind-afk/leasequeue) checks ownership and commits output plus completion in one transaction. Cancellation fences stale writes; it cannot undo side effects. This is not exactly-once execution. High priorities can starve lower ones.
 
 **Storage.** Use a dedicated `FLOWPILOT_QUEUE` file (default `data/jobs.sqlite3`) on the same machine for both processes. Job payloads, including graphs and inputs, and final results remain unencrypted even after leaving the 30-job view. No automatic pruning. Keep it outside `docs/`. Direct SSE runs and job records are separate. `python check_recovery.py` tests a child process exiting without ACK in a temporary queue. `python check_jobs.py --retrieval` is for disposable mock servers only and requires a worker and seeded RAGForge.
+
+### What if the server commits but the response disappears?
+
+Run `python check_submission.py` after installing the requirements. It starts two temporary loopback API processes on separate ports with one disposable database, **no worker or model**. Eight concurrent requests without a key create eight records. With one shared key, one inserts and seven replay. Both processes stop; a fresh process returns the original ID and schedule. Changing the delay under that key returns 409. The experiment checks row counts, not throughput.
+
+In **Jobs**, **Enqueue** creates a fresh UUID, even for identical inputs. After a disconnect, a 12-second timeout, a server error or an unreadable receipt, choose **Retry original submission**. This resends the original snapshot and key, **not subsequent edits**. Closing the panel is fine. Reloading the page or closing the tab loses this in-memory retry. **Discard retry** only forgets the retry; it does not cancel a job. Check the queue before starting over. The Chrome test drops the response *after* a real commit and checks both retry and intentional resubmission.
+
+| Local API request | Response |
+| --- | --- |
+| First valid request with a new `Idempotency-Key` | 200, job snapshot, `Idempotency-Replayed: false` |
+| Same key and request | 200, same ID, **current** snapshot, `Idempotency-Replayed: true`. No rescheduling or revival of terminal jobs. |
+| Same key, different valid request | 409; original job unchanged |
+| Repeated header or invalid key | 422; no insertion |
+
+Send one case-sensitive value matching `[A-Za-z0-9._:-]{1,128}`. Use opaque values, not secrets: the database retains keys for the life of each row. Matching includes the graph (including positions), input, priority and original delay. Workflow names are trimmed, omitted priority and delay default to zero, and JSON object member order is ignored. Array order matters. A key is scoped to the queue, not a tab or a user. This applies to `POST /api/jobs` only, not SSE `/api/run` or external side effects.
 
 ### Search evidence without a model
 
