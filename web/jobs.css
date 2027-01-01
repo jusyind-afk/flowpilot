@@ -7,7 +7,7 @@
 .jobs .schedule label{margin:0}
 .schedule input{display:block;width:100%;margin-top:5px;font-variant-numeric:tabular-nums}
 .jobs .enqueue{width:100%;background:var(--green);color:white;border-color:transparent;margin-top:12px}
-.night .jobs .enqueue{color:#142f4c}
+.night .jobs .enqueue{background:var(--green);color:#142f4c}
 .jobs code{white-space:nowrap;color:inherit;font-size:12px}
 .jobs .poll{grid-template-columns:auto 1fr;gap:6px}
 .poll button{font-size:12px;padding-inline:6px;gap:5px}

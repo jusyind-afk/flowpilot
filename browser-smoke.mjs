@@ -79,6 +79,16 @@ try {
       assert.deepEqual(jobRequests,[]);
     } else {
       await button('暂停更新').click();
+      const contrast=await page.locator('.enqueue').evaluate(el=>{
+        const luminance=rgb=>rgb.match(/[\d.]+/g).slice(0,3).reduce((sum,v,i)=>{
+          const c=Number(v)/255;
+          return sum+[.2126,.7152,.0722][i]*(c<=.04045?c/12.92:((c+.055)/1.055)**2.4);
+        },0);
+        const style=getComputedStyle(el);
+        const a=luminance(style.backgroundColor), b=luminance(style.color);
+        return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+      });
+      assert.ok(contrast>=4.5,`Dark enqueue contrast: ${contrast}`);
       await page.click('[title="English"]');
       const refreshed=page.waitForResponse(r=>r.url().endsWith('/api/jobs')&&r.request().method()==='GET');
       await button('Refresh').click();
