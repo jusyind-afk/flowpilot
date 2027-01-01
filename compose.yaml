@@ -7,5 +7,12 @@ services:
       - runs:/data
     environment:
       FLOWPILOT_PROVIDER: mock
+  worker:
+    build: .
+    command: ["python", "worker.py", "--concurrency", "2"]
+    volumes:
+      - runs:/data
+    environment:
+      FLOWPILOT_PROVIDER: mock
 volumes:
   runs:

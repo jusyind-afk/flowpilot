@@ -7,6 +7,8 @@ try {
   const page=await browser.newPage();
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
+  const jobRequests=[];
+  page.on('request',req=>{if(new URL(req.url()).pathname.startsWith('/api/jobs'))jobRequests.push(req.url())});
   page.setDefaultTimeout(10000);
   for(const mode of ['browser','server']) {
     const server=mode==='server';
@@ -66,6 +68,47 @@ try {
       await page.getByRole('button',{name:/Support triage · v/}).first().click();
       await output.waitFor();
     }
+    await page.setViewportSize({width:375,height:850});
+    const button=name=>page.getByRole('button',{name,exact:true});
+    await button('Jobs').click();
+    await page.click('[title="中文"]');
+    await page.getByRole('heading',{name:/任务队列/}).waitFor();
+    if(!server) {
+      await page.getByTestId('job-setup').filter({hasText:'python worker.py'}).waitFor();
+      assert.equal(await page.locator('.enqueue').count(),0);
+      assert.deepEqual(jobRequests,[]);
+    } else {
+      await button('暂停更新').click();
+      await page.click('[title="English"]');
+      const refreshed=page.waitForResponse(r=>r.url().endsWith('/api/jobs')&&r.request().method()==='GET');
+      await button('Refresh').click();
+      assert.ok((await refreshed).ok());
+      await button('Resume updates').click();
+      await page.fill('.jobs textarea','Routine');
+      await page.fill('input[name=priority]','17');
+      async function enqueue(delay) {
+        await page.fill('input[name=delay]',String(delay));
+        const posted=page.waitForResponse(r=>r.url().endsWith('/api/jobs')&&r.request().method()==='POST');
+        await button('Enqueue').click();
+        const response=await posted;
+        assert.ok(response.ok());
+        const job=await response.json();
+        assert.equal(job.priority,17);
+        return page.locator(`article[data-job="${job.id}"]`);
+      }
+      const delayed=await enqueue(120);
+      await delayed.getByRole('button',{name:/Cancel job/}).click();
+      await delayed.getByText('Cancelled',{exact:true}).waitFor();
+      const complete=await enqueue(0);
+      await complete.getByText('Done',{exact:true}).waitFor({timeout:20000});
+      await complete.getByText(/Result & timeline/).click();
+      await complete.getByTestId('job-output').filter({hasText:'Standard queue: Routine'}).waitFor();
+      await complete.locator('.trace summary.done time').first().waitFor();
+      assert.equal(await delayed.getAttribute('data-state'),'cancelled');
+    }
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.locator('.jobs h3 button').click();
+    await output.waitFor();
   }
   assert.deepEqual(errors,[]);
 } finally {await browser.close()}

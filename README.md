@@ -25,6 +25,30 @@ python -m uvicorn app:app --host 127.0.0.1 --port 8100 --no-proxy-headers --no-a
 
 Alternatively, `docker compose up --build` runs a loopback-only mock deployment with a persistent volume. Visit [localhost](http://127.0.0.1:8100/) and check for **Local · mock**. **Save revision** allocates a new version per workflow name. **Versions and runs** loads saved graphs and displays final outputs. No process on port 8100 is required for the hosted simulator.
 
+### Submit a job and close the tab
+
+Keep the local API running. From a second terminal in the same directory and environment, run `python worker.py --concurrency 2`. The Compose setup already runs both processes with one shared volume. Keep both in `mock` mode: queued workflows reject real model providers. The public Pages editor shows setup instructions only.
+
+1. In **Jobs**, enqueue the current workflow with a 60-second delay. Cancel it and check that the attempt count stays at zero.
+2. Set the delay to zero and enqueue again. Reload the page and reopen Jobs. Expand the completed job to see its output and timed steps. Pausing updates pauses polling, not execution.
+3. Stop the worker, enqueue two jobs with different priorities, then run `python worker.py --once`. With one slot, only the highest-priority ready job is claimed. Restart the normal worker to drain the rest.
+
+```text
+POST /api/jobs → validate graph → LeaseQueue (local SQLite) ← worker.py
+                                       ↑                       ↓
+GET /api/jobs/{id} ← state & result ───┘              DAG → mock / RAGForge
+```
+
+| API | Contract |
+| --- | --- |
+| `POST /api/jobs` | Same `graph` and `input` as `/api/run`, optional integer `priority` (−100…100) and `delay` (0…3600 seconds). Each accepted submission creates a job. |
+| `GET /api/jobs` · `GET /api/jobs/{id}` | Latest 30 snapshots or one job. No lease token, graph or separate input field. |
+| `DELETE /api/jobs/{id}` | Revoke queued or active work. Does not erase data. Unknown ID: 404; terminal state: 409. |
+
+**Failure model.** Each worker process has 1–8 slots. A 15-second lease is renewed every 3 seconds. A handler error delays retries by 1 then 2 seconds. An abandoned lease becomes eligible at expiry. Claims consume the three-attempt budget, including crashes. The [queue](https://github.com/jusyind-afk/leasequeue) checks ownership and commits output plus completion in one transaction. Cancellation fences stale writes; it cannot undo side effects. This is not exactly-once execution. High priorities can starve lower ones.
+
+**Storage.** Use a dedicated `FLOWPILOT_QUEUE` file (default `data/jobs.sqlite3`) on the same machine for both processes. Job payloads, including graphs and inputs, and final results remain unencrypted even after leaving the 30-job view. No automatic pruning. Keep it outside `docs/`. Direct SSE runs and job records are separate. `python check_recovery.py` tests a child process exiting without ACK in a temporary queue. `python check_jobs.py --retrieval` is for disposable mock servers only and requires a worker and seeded RAGForge.
+
 ### Search evidence without a model
 
 Select **Knowledge search** and run `reset password link`. Inspect `reset.md:1-3`, the expiry time and each step's duration. The public simulator searches four bundled articles, not your computer or another tab. Browser revisions and runs (latest 30 each) disappear on reload. Save a revision, change examples, open **Versions and runs** and compare against the editor or open a copy. Switch theme or UI language in the toolbar.

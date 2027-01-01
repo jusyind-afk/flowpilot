@@ -1,9 +1,9 @@
 FROM python:3.11-slim
 WORKDIR /app
-ENV PYTHONDONTWRITEBYTECODE=1 FLOWPILOT_DB=/data/workflows.sqlite3 FLOWPILOT_CONTAINER=1
+ENV PYTHONDONTWRITEBYTECODE=1 FLOWPILOT_DB=/data/workflows.sqlite3 FLOWPILOT_QUEUE=/data/jobs.sqlite3 FLOWPILOT_CONTAINER=1
 COPY requirements.txt .
 RUN python -m pip install --no-cache-dir -r requirements.txt && mkdir /data && chown 10001:10001 /data
-COPY app.py engine.py providers.py storage.py telemetry.py ./
+COPY app.py engine.py providers.py storage.py telemetry.py jobs.py worker.py ./
 COPY docs/ ./docs/
 USER 10001:10001
 EXPOSE 8100

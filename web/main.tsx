@@ -1,11 +1,12 @@
 import {useState,useEffect,useRef,createContext,useContext} from 'react'
 import {createRoot} from 'react-dom/client'
 import {ReactFlow,Background,Handle,Position,Controls,ReactFlowProvider,useReactFlow,useNodesState,useEdgesState,addEdge,type Node,type NodeProps} from '@xyflow/react'
-import {ArrowRightToLine,ArrowRightFromLine,Split,Braces,Sparkles,Play,Download,Upload,Trash2,Workflow,Plus,X,Save,History,Search,Moon,Sun} from 'lucide-react'
+import {ArrowRightToLine,ArrowRightFromLine,Split,Braces,Sparkles,Play,Download,Upload,Trash2,Workflow,Plus,X,Save,History,Search,Moon,Sun,ListChecks} from 'lucide-react'
 import '@xyflow/react/dist/style.css'
 import './style.css'
 import {kinds,validate,mock,route,brief,parallel,retrieval,type Graph,type Tick,type Step,type Kind,type Link} from './mock.ts'
 import {Chinese,Library,Trace,type RecordRow} from './inspect.tsx'
+import {Jobs} from './jobs.tsx'
 
 const icons={input:ArrowRightFromLine,output:ArrowRightToLine,contains:Split,template:Braces,llm:Sparkles,retrieve:Search}
 const labels=(zh:boolean)=>zh?{input:'输入',output:'输出',llm:'大模型',contains:'包含',template:'模板',retrieve:'检索'}:{input:'Input',output:'Output',llm:'LLM',contains:'Contains',template:'Template',retrieve:'Retrieve'}
@@ -53,7 +54,7 @@ function Editor(){
   const [edges,setEdges,onEdgesChange]=useEdgesState<ReturnType<typeof edge> & {selected?:boolean}>(route.edges.map(edge))
   const [name,title]=useState(route.name), [input,write]=useState('An urgent issue with my account.')
   const [ticks,log]=useState<Tick[]>([]), [result,show]=useState<string>(), [busy,run]=useState(false)
-  const [provider,server]=useState(''),[notice,tell]=useState(''),[rows,list]=useState<RecordRow[]>()
+  const [provider,server]=useState(''),[notice,tell]=useState(''),[rows,list]=useState<RecordRow[]|'jobs'>()
   const file=useRef<HTMLInputElement>(null), flow=useReactFlow()
   const canvas=useRef<HTMLElement>(null)
   const selected=nodes.find(n=>n.selected)?.data
@@ -142,7 +143,10 @@ function Editor(){
       <button title={zh?'版本和运行':'Versions and runs'} disabled={busy} onClick={()=>act(history)}><History/></button>
       <button title={dark?(zh?'浅色主题':'Light theme'):(zh?'深色主题':'Dark theme')} onClick={()=>theme(!dark)}>{dark?<Sun/>:<Moon/>}</button>
       <button title={zh?'English':'中文'} onClick={()=>translate(!zh)}>{zh?'EN':'中文'}</button>
-      <button className="run" disabled={busy} onClick={execute}><Play fill="currentColor"/>{busy?(zh?'运行中…':'Running…'):(zh?'运行工作流':'Run workflow')}</button>
+      <div className="actions">
+        <button disabled={busy} aria-expanded={rows==='jobs'} onClick={()=>{deselect();tell('');list(rows==='jobs'?undefined:'jobs')}}><ListChecks/>{zh?'任务队列':'Jobs'}</button>
+        <button className="run" disabled={busy} onClick={execute}><Play fill="currentColor"/>{busy?(zh?'运行中…':'Running…'):(zh?'运行工作流':'Run workflow')}</button>
+      </div>
     </header>
     <main><nav>{kinds.map(k=>{const Icon=icons[k];return <button className={k} key={k} disabled={busy||nodes.length>=32||(['input','output'].includes(k)&&nodes.some(n=>n.data.type===k))} onClick={()=>add(k)}><Icon/>{names[k]}<Plus size={13}/></button>})}
       <button title={zh?'删除选中项':'Delete selection'} disabled={busy||(!selected&&!edges.some(e=>e.selected))} onClick={()=>flow.deleteElements({nodes:nodes.filter(n=>n.selected),edges:edges.filter(e=>e.selected)})}><Trash2/></button></nav>
@@ -156,7 +160,8 @@ function Editor(){
     </main>
     <aside>
       {notice&&<pre role="status">{notice}</pre>}
-      {rows?<Library rows={rows} editor={graph} load={g=>act(async()=>load(g))} close={()=>list(undefined)} local={!!provider}/>:selected?<>
+      {rows==='jobs'?<Jobs provider={provider} graph={graph} input={input} write={value=>{log([]);show(undefined);write(value)}} close={()=>list(undefined)}/>
+      :rows?<Library rows={rows} editor={graph} load={g=>act(async()=>load(g))} close={()=>list(undefined)} local={!!provider}/>:selected?<>
         <h3>{names[selected.type]} {zh?'设置':'settings'}<button title={zh?'关闭':'Close'} onClick={deselect}><X/></button></h3><small>{selected.id}</small>
         {['input','output'].includes(selected.type)?<p>{selected.type==='input'?(zh?'从测试输入开始。':'Starts with your test input.'):(zh?'按连接顺序返回有效输入。':'Returns active inputs in connection order.')}</p>:<><label>{selected.type==='contains'?(zh?'匹配文本（区分大小写）':'Match text (case-sensitive)'):selected.type==='retrieve'?(zh?'查询 · 替换 {{input}} 后为 1–500 字符':'Query · 1–500 characters after expanding {{input}}'):(zh?'提示词 · 用 {{input}} 引用上游文本':'Prompt · use {{input}} for upstream text')}<textarea rows={6} value={selected.text} maxLength={4000} onChange={e=>edit({text:e.target.value})}/></label>
         {selected.type==='llm'&&<label>{zh?'重试次数':'Retries'} <select value={selected.retries??0} onChange={e=>edit({retries:+e.target.value})}>{[0,1,2].map(i=><option key={i}>{i}</option>)}</select></label>}</>}

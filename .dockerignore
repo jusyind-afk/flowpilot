@@ -1,5 +1,7 @@
 *
 !app.py
+!jobs.py
+!worker.py
 !engine.py
 !providers.py
 !storage.py

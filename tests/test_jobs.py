@@ -1,0 +1,219 @@
+import asyncio
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+from leasequeue import LostLease, Queue
+
+import jobs
+import worker
+from app import MAX_BODY, app
+
+
+def workflow(kind="llm"):
+    return {"graph": {
+        "name": "  Demo  ",
+        "nodes": [{"id": key, "type": node_type, "text": "", "x": 0, "y": 0}
+                  for key, node_type in (("a", "input"), ("b", kind), ("c", "output"))],
+        "edges": [{"source": "a", "target": "b"}, {"source": "b", "target": "c"}],
+    }, "input": "private input"}
+
+
+class JobTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, {
+            "FLOWPILOT_QUEUE": str(root / "queue" / "jobs.sqlite3"),
+            "FLOWPILOT_DB": str(root / "history.sqlite3"),
+            "FLOWPILOT_PROVIDER": "mock", "FLOWPILOT_TRACEDOCK": "0",
+        }))
+        self.client = await self.enterAsyncContext(httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://localhost:8001"))
+        self.queue = jobs.open_queue()
+        self.now = 100
+        self.timed = Queue(self.queue.path, clock=lambda: self.now)
+
+    async def submit(self, body=None, **options):
+        response = await self.client.post("/api/jobs", json={**(body or workflow()), **options})
+        self.assertEqual(response.status_code, 200)
+        return response.json()
+
+    async def test_lifecycle_and_privacy(self):
+        body = workflow()
+        body["graph"]["nodes"][1]["text"] = "fixed response"
+        job = await self.submit(body)
+        self.assertEqual(set(job), {"id", "name", "state", "priority", "attempts", "max_attempts",
+                                    "ready_at", "last_error", "result"})
+        self.assertEqual((job["name"], job["state"], job["priority"], job["attempts"], job["result"]),
+                         ("Demo", "queued", 0, 0, None))
+        url = f"/api/jobs/{job['id']}"
+        self.assertEqual((await self.client.get(url)).json(), job)
+        with patch("providers._post") as post:
+            await worker.run(self.queue, once=True)
+            post.assert_not_awaited()
+        done = (await self.client.get(url)).json()
+        self.assertEqual((done["state"], done["attempts"]), ("done", 1))
+        result = done["result"]
+        self.assertEqual(result["output"], "[mock] fixed response")
+        self.assertEqual([e["status"] for e in result["events"]], ["running", "done"] * 3)
+        self.assertTrue(all(0 <= e.get("elapsed_ms", 0) <= result["duration_ms"] for e in result["events"]))
+        self.assertEqual(self.queue.get(job["id"])["result"], result)
+        listing = await self.client.get("/api/jobs")
+        self.assertEqual(listing.headers["cache-control"], "no-store")
+        self.assertEqual(listing.json(), [done])
+        for secret in (body["input"], '"graph"', '"token"', '"payload"', '"value"'):
+            self.assertNotIn(secret, listing.text)
+        self.assertEqual((await self.client.get("/api/runs")).json(), [])
+        self.assertEqual((await self.client.delete(url)).status_code, 409)
+
+    async def test_delayed_priority_cancel_and_recent(self):
+        delayed = await self.submit(priority=100, delay=3600)
+        self.assertEqual(delayed["priority"], 100)
+        self.assertIsNone(self.queue.claim())
+        url = f"/api/jobs/{delayed['id']}"
+        self.assertEqual((await self.client.delete(url)).json()["state"], "cancelled")
+        self.assertEqual((await self.client.delete(url)).status_code, 409)
+        for method in (self.client.get, self.client.delete):
+            self.assertEqual((await method("/api/jobs/999")).status_code, 404)
+        low = await self.submit(priority=-100)
+        high = await self.submit(priority=100)
+        await worker.run(self.queue, once=True)
+        self.assertEqual(self.queue.get(low["id"])["state"], "queued")
+        self.assertEqual(self.queue.get(high["id"])["state"], "done")
+        ids = [self.queue.enqueue(workflow()) for _ in range(30)]
+        self.assertEqual([j["id"] for j in (await self.client.get("/api/jobs")).json()], ids[::-1])
+
+    async def test_reject_invalid_before_enqueue(self):
+        body = workflow()
+        for field, values in (("priority", [-101, 101, True, 1.0, "0", None]),
+                              ("delay", [-1, 3601, False, 1.5, "0", None]),
+                              ("input", [1, "x" * 4001]), ("graph", [{}]),
+                              ("provider", ["openai"]), ("max_attempts", [100])):
+            for value in values:
+                res = await self.client.post("/api/jobs", json={**body, field: value})
+                self.assertEqual(res.status_code, 422)
+                self.assertNotIn(body["input"], res.text)
+        for raw in (b"[]", b"not-json", b" " * (MAX_BODY + 1),
+                    json.dumps({**body, "input": "\ud800"}).encode()):
+            res = await self.client.post("/api/jobs", content=raw, headers={"Content-Type": "application/json"})
+            self.assertEqual(res.status_code, 422)
+        self.assertEqual(self.queue.recent(), [])
+        site = Path(jobs.__file__).with_name("docs")
+        with patch.dict(os.environ, FLOWPILOT_QUEUE=str(site / "secret.sqlite3")):
+            res = await self.client.get("/api/jobs")
+            self.assertEqual(res.status_code, 503)
+            self.assertNotIn("secret", res.text)
+
+    async def test_mock_only_api_and_worker(self):
+        job = await self.submit()
+        for provider in ("openai", "ollama", "unknown"):
+            with patch.dict(os.environ, FLOWPILOT_PROVIDER=provider), patch("providers.complete") as model:
+                res = await self.client.post("/api/jobs", json=workflow())
+                self.assertEqual(res.status_code, 503)
+                with self.assertRaises(RuntimeError):
+                    await worker.run(self.queue, once=True)
+                model.assert_not_awaited()
+        self.assertEqual((await self.client.get("/api/jobs")).json(), [job])
+
+    async def test_worker_revalidates_and_sanitizes_failures(self):
+        invalid = self.queue.enqueue({**workflow(), "provider": "openai"}, max_attempts=1)
+        with patch("engine.execute") as execute:
+            await worker.run(self.queue, once=True)
+            execute.assert_not_awaited()
+        self.assertEqual(self.queue.get(invalid)["state"], "dead")
+        job = await self.submit(workflow("retrieve"))
+        self.assertEqual(job["max_attempts"], 3)
+        self.now = job["ready_at"]
+        with patch("providers.retrieve", side_effect=RuntimeError("secret")) as retrieve:
+            for attempt in range(1, 4):
+                await worker.run(self.timed, once=True)
+                row = self.timed.get(job["id"])
+                self.assertEqual(row["attempts"], attempt)
+                self.assertEqual(row["state"], "queued" if attempt < 3 else "dead")
+                self.assertEqual(row["last_error"], jobs.FAILED)
+                self.assertIsNone(row["result"])
+                self.assertIsNone(self.timed.claim())
+                self.now += attempt
+            self.assertEqual(retrieve.await_count, 3)
+        listing = await self.client.get("/api/jobs")
+        self.assertNotIn("secret", listing.text)
+        self.assertNotIn("private input", listing.text)
+
+    async def test_worker_interruption_leaves_retry_to_expiry(self):
+        job_id = self.timed.enqueue(workflow())
+        started = asyncio.Event()
+
+        async def interrupted(prompt):
+            started.set()
+            await asyncio.Event().wait()
+
+        with patch("providers.complete", interrupted):
+            async with asyncio.timeout(5), asyncio.TaskGroup() as group:
+                task = group.create_task(worker.run(self.timed))
+                await started.wait()
+                task.cancel()
+        row = self.timed.get(job_id)
+        self.assertEqual((row["state"], row["attempts"], row["result"]), ("leased", 1, None))
+        self.now = row["expires_at"]
+        await worker.run(self.timed, once=True)
+        row = self.timed.get(job_id)
+        self.assertEqual((row["state"], row["attempts"]), ("done", 2))
+
+    async def test_expired_worker_cannot_overwrite_new_result(self):
+        job_id = self.timed.enqueue(workflow())
+        stale = self.timed.claim(lease=1)
+
+        async def stalled(prompt):
+            # Another worker recovers and commits before this attempt returns.
+            self.now += 2
+            with patch("worker.mock_complete", return_value="winner"):
+                await worker.run(self.timed, once=True)
+            return "stale result"
+
+        with patch("providers.complete", stalled):
+            await worker.process(self.timed, stale)
+        row = self.timed.get(job_id)
+        self.assertEqual((row["attempts"], row["result"]["output"]), (2, "winner"))
+        with self.assertRaises(LostLease):
+            self.timed.ack(job_id, stale.token, result={})
+
+    async def test_concurrent_renewal_and_inflight_cancel(self):
+        ids = [self.timed.enqueue({**workflow("retrieve"), "input": key}) for key in ("slow", "peer")]
+        started = asyncio.Barrier(3)
+        cancelled = asyncio.Event()
+        renewed = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        renew = self.timed.renew
+
+        def track(job_id, token, **kwargs):
+            expiry = renew(job_id, token, **kwargs)
+            if job_id == ids[1] and expiry > 100 + worker.LEASE_SECONDS:
+                loop.call_soon_threadsafe(renewed.set)
+            return expiry
+
+        async def retrieve(query):
+            await started.wait()
+            if query == "slow":
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    cancelled.set()
+            await cancelled.wait()
+            await renewed.wait()
+            return "retrieved"
+
+        with patch("providers.retrieve", retrieve), patch("worker.RENEW_SECONDS", 0.01), \
+                patch.object(self.timed, "renew", track), patch("jobs.open_queue", return_value=self.timed):
+            async with asyncio.timeout(5), asyncio.TaskGroup() as group:
+                group.create_task(worker.run(self.timed, concurrency=2, once=True))
+                await started.wait()
+                self.now += 5
+                response = await self.client.delete(f"/api/jobs/{ids[0]}")
+                self.assertEqual(response.json()["state"], "cancelled")
+        self.assertTrue(cancelled.is_set())
+        self.assertIsNone(self.timed.get(ids[0])["result"])
+        self.assertEqual(self.timed.get(ids[1])["result"]["output"], "retrieved")

@@ -1,0 +1,38 @@
+.actions{display:flex;gap:8px}
+.actions [aria-expanded=true]{border-color:#5be6c1;color:#5be6c1}
+.jobs{--wait:#9c510d;--active:#2265ac;--failed:#ba3949;--muted:#526880}
+.night .jobs{--wait:#ffb777;--active:#82c1ff;--failed:#ffa7b0;--muted:#b7cce1}
+.jobs h3{scroll-margin:16px}
+.jobs .schedule,.jobs .poll{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:6px}
+.jobs .schedule label{margin:0}
+.schedule input{display:block;width:100%;margin-top:5px;font-variant-numeric:tabular-nums}
+.jobs .enqueue{width:100%;background:var(--green);color:white;border-color:transparent;margin-top:12px}
+.night .jobs .enqueue{color:#142f4c}
+.jobs code{white-space:nowrap;color:inherit;font-size:12px}
+.jobs .poll{grid-template-columns:auto 1fr;gap:6px}
+.poll button{font-size:12px;padding-inline:6px;gap:5px}
+.poll svg{width:15px}
+.jobs [role=alert]{color:var(--failed);font-weight:600}
+.jobs [data-state=queued]{--phase:var(--wait)}
+.jobs [data-state=leased]{--phase:var(--active)}
+.jobs [data-state=done]{--phase:var(--green)}
+.jobs [data-state=dead]{--phase:var(--failed)}
+.jobs [data-state=cancelled]{--phase:var(--muted)}
+.signals{display:flex;flex-wrap:wrap;gap:4px 12px;margin:12px 0;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}
+.signals span{color:var(--phase);display:flex;align-items:center;gap:5px}
+.signals span:before{content:'';width:7px;height:7px;background:currentColor;border-radius:50%}
+.jobs article{padding:11px 0 11px 14px;position:relative;border-left:2px solid var(--line);margin-left:4px}
+.jobs article:before{content:'';position:absolute;left:-5px;top:17px;width:8px;height:8px;border-radius:50%;background:var(--phase)}
+.job-title{display:flex;align-items:baseline;gap:6px;font-weight:600;overflow-wrap:anywhere}
+.job-title small,.job-title em{flex:none}
+.job-title em{font:600 12px 'Segoe UI',sans-serif;margin-left:auto;color:var(--phase)}
+.jobs article>small{display:block;margin-top:3px}
+.jobs article>button{margin-top:7px;padding:5px 9px;font-size:12px}
+.jobs article>details>summary{color:var(--green);font-weight:600;font-size:12px}
+.jobs article pre{max-height:230px;overflow:auto;margin:6px 0}
+@media(max-width:540px){
+  header input{width:110px}
+  .actions{width:100%;gap:5px}
+  .actions button{flex:1}
+  .actions .run{flex:2}
+}

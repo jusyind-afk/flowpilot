@@ -15,6 +15,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 
 import engine
+import jobs
 import providers
 import storage
 
@@ -46,7 +47,7 @@ class LocalOnly:
 app.add_middleware(LocalOnly)
 
 
-async def validated(request, *, run=False):
+async def read_json(request):
     if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
         raise HTTPException(422, "Expected application/json")
     raw = bytearray()
@@ -55,21 +56,17 @@ async def validated(request, *, run=False):
             raise HTTPException(422, "Request exceeds 2 MiB")
         raw.extend(chunk)
     try:
-        graph = json.loads(raw.decode("utf-8"))
-        text = ""
-        if run:
-            if not isinstance(graph, dict) or graph.keys() != {"graph", "input"}:
-                raise ValueError
-            graph, text = graph["graph"], graph["input"]
-            if not isinstance(text, str) or len(text) > 4000:
-                raise ValueError
-        engine.validate(graph)
-        graph["name"] = graph["name"].strip()
-        # Reject unpaired surrogates before any model or SQLite interaction.
-        json.dumps([graph, text], ensure_ascii=False, allow_nan=False).encode("utf-8")
+        return json.loads(raw.decode("utf-8"))
     except (ValueError, RecursionError, OverflowError):
         raise HTTPException(422, "Invalid workflow or input") from None
-    return graph, text
+
+
+async def validated(request, *, run=False):
+    body = await read_json(request)
+    try:
+        return jobs.validate_payload(body if run else {"graph": body, "input": ""})
+    except (ValueError, RecursionError, OverflowError):
+        raise HTTPException(422, "Invalid workflow or input") from None
 
 
 async def persist(operation, *args):
@@ -101,6 +98,64 @@ async def workflows():
 @app.get("/api/runs")
 async def runs():
     return await persist(storage.runs)
+
+
+async def queue_response(operation):
+    def perform():
+        return JSONResponse(operation(jobs.open_queue()), headers={"Cache-Control": "no-store"})
+
+    try:
+        return await run_in_threadpool(perform)
+    except (sqlite3.Error, OSError, ValueError, OverflowError):
+        raise HTTPException(503, "Local queue unavailable") from None
+
+
+@app.post("/api/jobs")
+async def enqueue(request: Request):
+    body = await read_json(request)
+    try:
+        if not isinstance(body, dict):
+            raise ValueError
+        priority, delay = body.pop("priority", 0), body.pop("delay", 0)
+        if type(priority) is not int or not -100 <= priority <= 100:
+            raise ValueError
+        if type(delay) is not int or not 0 <= delay <= 3600:
+            raise ValueError
+        jobs.validate_payload(body)
+    except (ValueError, RecursionError, OverflowError):
+        raise HTTPException(422, "Invalid job") from None
+    try:
+        jobs.require_mock()
+    except RuntimeError:
+        raise HTTPException(503, jobs.MOCK_ONLY) from None
+
+    def submit(queue):
+        job_id = queue.enqueue(body, priority=priority, delay=delay, max_attempts=jobs.MAX_ATTEMPTS)
+        return jobs.public(queue.get(job_id))
+
+    return await queue_response(submit)
+
+
+@app.get("/api/jobs")
+async def recent_jobs():
+    return await queue_response(lambda queue: [jobs.public(row) for row in queue.recent(limit=30)])
+
+
+@app.api_route("/api/jobs/{job_id}", methods=["GET", "DELETE"])
+async def job(request: Request, job_id: int):
+    if not 1 <= job_id < 2**63:
+        raise HTTPException(404, "Job not found")
+
+    def lookup(queue):
+        conflict = request.method == "DELETE" and not queue.cancel(job_id)
+        row = queue.get(job_id)
+        if row is None:
+            raise HTTPException(404, "Job not found")
+        if conflict:
+            raise HTTPException(409, "Job is no longer pending")
+        return jobs.public(row)
+
+    return await queue_response(lookup)
 
 
 class RunStream(Response):
