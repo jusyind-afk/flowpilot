@@ -6,7 +6,7 @@ const browser=await chromium.launch({channel:'chrome'});
 try {
   const page=await browser.newPage();
   const errors=[];
-  page.on('pageerror',e=>errors.push(e.message));
+  page.on('pageerror',e=>{console.error(e);errors.push(e.message)});
   const jobRequests=[];
   page.on('request',req=>{if(new URL(req.url()).pathname.startsWith('/api/jobs'))jobRequests.push(req.url())});
   page.setDefaultTimeout(10000);
@@ -107,7 +107,9 @@ try {
       assert.equal(await delayed.getAttribute('data-state'),'cancelled');
     }
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.screenshot({path:`preview-jobs-${mode}.png`,fullPage:true});
     await page.locator('.jobs h3 button').click();
+    await page.locator('.jobs').waitFor({state:'detached'});
     await output.waitFor();
   }
   assert.deepEqual(errors,[]);

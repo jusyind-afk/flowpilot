@@ -19,7 +19,11 @@ const labels={
 export function Jobs({provider,close,...editor}:EditorProps & {provider:string,close:()=>void}){
   const zh=useContext(Chinese)
   const heading=useRef<HTMLHeadingElement>(null)
-  useEffect(()=>heading.current?.scrollIntoView({block:'nearest'}),[])
+  useEffect(()=>{
+    // Only a cleanup function may be returned from a React effect. Some
+    // browsers return a promise from scrolling methods.
+    heading.current?.scrollIntoView({block:'nearest'})
+  },[])
   return <div className="jobs">
     <h3 ref={heading}>{zh?'任务队列':'Jobs'}<button title={zh?'关闭':'Close'} onClick={close}><X/></button></h3>
     {provider==='mock'?<Queue {...editor}/>:<div data-testid="job-setup">
