@@ -52,6 +52,50 @@ jobs:
           name: browser-previews
           path: preview-*.png
           retention-days: 2
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    env:
+      COMPOSE_FILE: compose.postgres.yaml
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Create credentials for this disposable database only
+        run: |
+          for key in POSTGRES_PASSWORD FLOWPILOT_PG_PASSWORD; do
+            value=$(openssl rand -hex 24)
+            echo "::add-mask::$value"
+            echo "$key=$value" >> "$GITHUB_ENV"
+          done
+      - name: Check PostgreSQL queue with two worker processes
+        run: |
+          docker compose up --build -d --scale worker=2
+          curl -fsS --retry-all-errors --retry 12 --retry-delay 1 http://127.0.0.1:8100/api/jobs | python -c 'import sys,json; assert json.load(sys.stdin) == []'
+          curl -fsS -D - -o /dev/null http://127.0.0.1:8100/api/jobs | grep -i '^x-queue-backend: PostgreSQL'
+          python check_jobs.py
+          docker compose exec -T flowpilot python - <<'PY'
+          import os, psycopg
+          with psycopg.connect(os.environ['FLOWPILOT_QUEUE_DSN']) as db:
+              assert db.execute("SELECT current_user, has_table_privilege('leasequeue.jobs','DELETE'), has_schema_privilege('leasequeue','CREATE')").fetchone() == ('job_runner', False, False)
+              assert db.execute("SELECT count(*) FROM leasequeue.jobs WHERE state='done'").fetchone() == (4,)
+          PY
+      - name: Recover a claim abandoned before ACK
+        run: |
+          docker compose stop worker
+          job=$(python -c "from check_jobs import submit; print(submit('takeover')['id'])")
+          docker compose run --rm --no-deps -T worker python -c "import jobs; lease=jobs.open_queue().claim(lease=1); assert lease.id==int('$job'); jobs.close_queue()"
+          docker compose start worker
+          python -c "from check_jobs import wait; row=wait(int('$job')); assert row['attempts']==2 and row['result']['output']=='[mock] takeover'"
+      - name: Fail closed during database outage
+        run: |
+          docker compose stop worker db
+          test "$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' http://127.0.0.1:8100/api/jobs)" = 503
+          docker compose exec -T flowpilot test ! -f /data/jobs.sqlite3
+      - if: failure()
+        run: docker compose logs --tail=40 flowpilot worker init
+      - if: always()
+        run: docker compose down -v
   compose:
     runs-on: ubuntu-latest
     timeout-minutes: 7

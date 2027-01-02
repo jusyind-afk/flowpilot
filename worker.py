@@ -86,7 +86,10 @@ def main():
     try:
         jobs.require_mock()
         queue = jobs.open_queue()
-        asyncio.run(run(queue, concurrency=args.concurrency, once=args.once))
+        try:
+            asyncio.run(run(queue, concurrency=args.concurrency, once=args.once))
+        finally:
+            jobs.close_queue()
     except KeyboardInterrupt:
         pass  # Interrupted leases are recovered by the queue after expiry.
     except RuntimeError:

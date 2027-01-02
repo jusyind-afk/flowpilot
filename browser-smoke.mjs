@@ -75,9 +75,11 @@ try {
     await page.getByRole('heading',{name:/任务队列/}).waitFor();
     if(!server) {
       await page.getByTestId('job-setup').filter({hasText:'python worker.py'}).waitFor();
+      await page.getByTestId('job-setup').locator('a[href$="README.zh-CN.md#postgresql"]').waitFor();
       assert.equal(await page.locator('.enqueue').count(),0);
       assert.deepEqual(jobRequests,[]);
     } else {
+      await page.getByTestId('queue-backend').filter({hasText:'SQLite'}).waitFor();
       await button('暂停更新').click();
       const contrast=await page.locator('.enqueue').evaluate(el=>{
         const luminance=rgb=>rgb.match(/[\d.]+/g).slice(0,3).reduce((sum,v,i)=>{

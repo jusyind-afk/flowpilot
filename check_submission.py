@@ -15,6 +15,7 @@ import uvicorn
 
 
 def serve(listener, folder):
+    os.environ.pop('FLOWPILOT_QUEUE_DSN', None)  # Never target a configured PostgreSQL queue.
     os.environ.update(FLOWPILOT_PROVIDER='mock', FLOWPILOT_TRACEDOCK='0',
                       FLOWPILOT_QUEUE=str(folder / 'jobs.db'), FLOWPILOT_DB=str(folder / 'runs.db'))
     config = uvicorn.Config('app:app', proxy_headers=False, log_level='warning', access_log=False)

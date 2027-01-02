@@ -36,7 +36,7 @@ Keep the local API running. From a second terminal in the same directory and env
 3. Stop the worker, enqueue two jobs with different priorities, then run `python worker.py --once`. With one slot, only the highest-priority ready job is claimed. Restart the normal worker to drain the rest.
 
 ```text
-POST /api/jobs → validate graph → LeaseQueue (local SQLite) ← worker.py
+POST /api/jobs → validate graph → LeaseQueue (SQLite or PostgreSQL) ← worker.py
                                        ↑                       ↓
 GET /api/jobs/{id} ← state & result ───┘              DAG → mock / RAGForge
 ```
@@ -49,7 +49,19 @@ GET /api/jobs/{id} ← state & result ───┘              DAG → mock / R
 
 **Failure model.** Each worker process has 1–8 slots. A 15-second lease is renewed every 3 seconds. A handler error delays retries by 1 then 2 seconds. An abandoned lease becomes eligible at expiry. Claims consume the three-attempt budget, including crashes. The [queue](https://github.com/jusyind-afk/leasequeue) checks ownership and commits output plus completion in one transaction. Cancellation fences stale writes; it cannot undo side effects. This is not exactly-once execution. High priorities can starve lower ones.
 
-**Storage.** Use a dedicated `FLOWPILOT_QUEUE` file (default `data/jobs.sqlite3`) on the same machine for both processes. Job payloads, including graphs and inputs, and final results remain unencrypted even after leaving the 30-job view. No automatic pruning. Keep it outside `docs/`. Direct SSE runs and job records are separate. `python check_recovery.py` tests a child process exiting without ACK in a temporary queue. `python check_jobs.py --retrieval` is for disposable mock servers only and requires a worker and seeded RAGForge.
+**Default storage.** Both processes share a dedicated `FLOWPILOT_QUEUE` file (default `data/jobs.sqlite3`) on one machine. Job payloads and final results persist beyond the 30-job view, without application encryption or automatic pruning. Keep data outside `docs/`. Direct SSE runs and job records are separate. `python check_recovery.py` and `python check_submission.py` always use disposable SQLite queues. `python check_jobs.py --retrieval` writes jobs to a running test server and requires a worker and seeded RAGForge.
+
+### PostgreSQL
+
+Use this optional setup to run two workers against one database. Only **background jobs** move to PostgreSQL; saved revisions and direct runs still use SQLite. The default setup needs no extra dependencies. There is **no automatic migration** between backends. Drain the old queue and resolve uncertain submissions before switching; IDs and retry keys belong to one store.
+
+1. Stop anything using port 8100. Set `POSTGRES_PASSWORD` and `FLOWPILOT_PG_PASSWORD` to distinct, strong owner and runtime passwords in the environment. Keep them for subsequent starts. Never commit them. The role password is set on first database volume initialization, not rotated by changing an environment variable.
+2. Run `docker compose -f compose.postgres.yaml up --build -d --scale worker=2`. This standalone stack publishes only the local API, not the database. The installer creates tables; the API and workers use `job_runner` with read, insert and update rights, not schema creation or deletion.
+3. Open [Jobs](http://127.0.0.1:8100/) and look for **PostgreSQL** next to the last successful refresh. Submit a mock workflow. Stop with `docker compose -f compose.postgres.yaml down` to keep the volumes.
+
+For native Python, install `python -m pip install -r requirements-postgres.txt`. Follow [LeaseQueue's setup](https://github.com/jusyind-afk/leasequeue/tree/v0.4.0#postgresql-what-happens-when-another-worker-holds-the-first-row) to initialize a dedicated database as the owner and grant the runtime role. Set `FLOWPILOT_QUEUE_DSN` on **both** the API and every worker (e.g. `host=127.0.0.1 dbname=jobs user=job_runner`; use a libpq password file). Restart after changing configuration. One process uses up to four pooled connections. The Jobs label reads `X-Queue-Backend` from a successful list request, not a live worker count.
+
+An unset DSN selects SQLite. An empty DSN, missing driver or offline database returns 503 on queue access rather than writing to another store. A worker that exits after a database failure must be restarted. Restore the same database before retrying. PostgreSQL skips locked jobs, so the highest **available** priority wins. CI tests two workers, an abandoned lease and a database outage. This remains a trusted single-user mock service, not a public or multi-tenant deployment.
 
 ### What if the server commits but the response disappears?
 

@@ -36,7 +36,7 @@ python -m uvicorn app:app --host 127.0.0.1 --port 8100 --no-proxy-headers --no-a
 3. 停止执行器，提交两个优先级不同的任务。执行 `python worker.py --once`，单个执行槽只领取已就绪且优先级最高的任务。恢复常驻执行器处理剩余任务。
 
 ```text
-POST /api/jobs → 验证工作流 → LeaseQueue（本机 SQLite）← worker.py
+POST /api/jobs → 验证工作流 → LeaseQueue（SQLite 或 PostgreSQL）← worker.py
                                    ↑                     ↓
 GET /api/jobs/{id} ← 状态与结果 ────┘               DAG → mock / RAGForge
 ```
@@ -49,7 +49,19 @@ GET /api/jobs/{id} ← 状态与结果 ────┘               DAG → moc
 
 **故障处理。** 每个执行器进程支持 1–8 个并发槽，租约 15 秒，每 3 秒续期一次。执行失败后依次延迟 1、2 秒重试；进程退出后，租约到期才可重新领取。共最多领取三次，崩溃也消耗次数。[队列](https://github.com/jusyind-afk/leasequeue)在同一事务内校验所有权、保存输出并标记完成。取消后旧执行器不能写入结果，但已产生的外部影响无法撤回，不保证严格只执行一次。高优先级任务持续入队可能导致其他任务长期等待。
 
-**数据边界。** 两个进程必须使用同一台机器上的同一个专用 `FLOWPILOT_QUEUE` 文件（默认 `data/jobs.sqlite3`）。工作流、输入和最终输出明文保存，超出最近 30 条也不会自动清理，务必放在 `docs/` 之外。即时 SSE 运行历史与后台任务分开保存。`python check_recovery.py` 在临时库模拟子进程领取后未确认就退出。`python check_jobs.py --retrieval` 只用于临时模拟环境，需同时运行执行器及含默认文档的 RAGForge。
+**默认存储。** 两个进程使用同一台机器上的同一个专用 `FLOWPILOT_QUEUE` 文件（默认 `data/jobs.sqlite3`）。工作流、输入和最终输出不会由应用加密，超出最近 30 条也不会自动清理，务必放在 `docs/` 之外。即时 SSE 运行历史与后台任务分开保存。`python check_recovery.py` 和 `python check_submission.py` 始终使用临时 SQLite 库。`python check_jobs.py --retrieval` 会向运行中的测试服务写入任务，仅用于临时模拟环境，需同时运行执行器及含默认文档的 RAGForge。
+
+## PostgreSQL
+
+想让两个执行器从同一个数据库领取任务时，可以试用这套可选配置。只有**后台任务**使用 PostgreSQL，版本和即时运行历史仍用 SQLite。默认模式不需要额外依赖。两套存储**不会自动迁移**。切换之前先处理完旧队列和回执不明的请求，编号和重试标识不能跨库使用。
+
+1. 确保端口 8100 空闲。在环境变量中分别设置 `POSTGRES_PASSWORD` 和 `FLOWPILOT_PG_PASSWORD`，为所有者和运行账号使用不同的强密码，妥善保存，不要提交。数据库首次初始化数据卷时设置角色密码，修改变量不会自动轮换已有密码。
+2. 执行 `docker compose -f compose.postgres.yaml up --build -d --scale worker=2`。这套独立配置只向本机开放应用，不发布数据库端口。初始化进程负责建表。API 和执行器使用 `job_runner` 读、插入和更新任务，不能建表或删除记录。
+3. 打开[本地编辑器](http://127.0.0.1:8100/)的「任务队列」，确认上次成功刷新时间旁显示 **PostgreSQL**，提交一次模拟任务。使用 `docker compose -f compose.postgres.yaml down` 停止并保留数据卷。
+
+原生 Python 部署：执行 `python -m pip install -r requirements-postgres.txt`，按 [LeaseQueue 中文指南](https://github.com/jusyind-afk/leasequeue/blob/v0.4.0/README.zh-CN.md) 用所有者初始化独立数据库，再给运行账号授权。给 **API 和每个执行器**设置相同的 `FLOWPILOT_QUEUE_DSN`，例如 `host=127.0.0.1 dbname=jobs user=job_runner`，密码可使用 libpq 密码文件。配置改变后重启。每个进程最多使用 4 个池连接。界面标识来自任务列表成功响应的 `X-Queue-Backend`，不代表执行器在线数量。
+
+未设置连接变量才默认使用 SQLite。变量为空、缺驱动或数据库离线时，队列请求返回 503，不改写到另一个库。若执行器因数据库故障退出，需要在恢复原库后重启，再重试提交。PostgreSQL 会跳过被锁定的任务，因此优先级只在当前可领取的任务中比较。CI 验证双执行器、失联接管和数据库停机。项目仍是本地单用户模拟服务，不能直接作为多租户公网部署。
 
 ## 服务已经写入任务，但浏览器没收到回执怎么办？
 

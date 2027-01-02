@@ -5,14 +5,16 @@ import subprocess
 import sys
 import tempfile
 import time
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from leasequeue import Queue
 
 
 def check():
-    with tempfile.TemporaryDirectory() as folder:
+    with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ):
         path = Path(folder) / 'test.sqlite3'
+        os.environ.pop('FLOWPILOT_QUEUE_DSN', None)  # Also isolates the spawned worker.
         os.environ.update(FLOWPILOT_PROVIDER='mock', FLOWPILOT_TRACEDOCK='0',
                           FLOWPILOT_QUEUE=str(path), FLOWPILOT_DB=str(Path(folder) / 'runs.sqlite3'))
         from app import app

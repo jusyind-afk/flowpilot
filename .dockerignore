@@ -7,5 +7,6 @@
 !storage.py
 !telemetry.py
 !requirements.txt
+!requirements-postgres.txt
 !docs/
 !docs/**

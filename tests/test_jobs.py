@@ -1,10 +1,13 @@
 import asyncio
+import io
 import json
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import httpx
 from leasequeue import LostLease, Queue
@@ -31,6 +34,7 @@ class JobTests(unittest.IsolatedAsyncioTestCase):
             "FLOWPILOT_DB": str(root / "history.sqlite3"),
             "FLOWPILOT_PROVIDER": "mock", "FLOWPILOT_TRACEDOCK": "0",
         }))
+        os.environ.pop("FLOWPILOT_QUEUE_DSN", None)
         self.client = await self.enterAsyncContext(httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://localhost:8001"))
         self.queue = jobs.open_queue()
@@ -41,6 +45,48 @@ class JobTests(unittest.IsolatedAsyncioTestCase):
         response = await self.client.post("/api/jobs", json={**(body or workflow()), **options})
         self.assertEqual(response.status_code, 200)
         return response.json()
+
+    async def test_empty_dsn_cannot_silently_submit_to_sqlite(self):
+        for dsn in ("", "  "):
+            with patch.dict(os.environ, FLOWPILOT_QUEUE_DSN=dsn):
+                response = await self.client.post("/api/jobs", json=workflow())
+                self.assertEqual(response.status_code, 503)
+                self.assertEqual(response.json(), {"detail": "Local queue unavailable"})
+        self.assertEqual(self.queue.recent(), [])
+
+    async def test_missing_driver_and_failed_startup_stay_private(self):
+        dsn = "postgresql://unit-test:secret@invalid/jobs"
+        driver = SimpleNamespace(PostgresQueue=Mock(side_effect=OSError(dsn)))
+        for module in (None, driver):
+            with patch.dict(os.environ, FLOWPILOT_QUEUE_DSN=dsn), \
+                    patch.dict(sys.modules, {"leasequeue.postgres": module}):
+                response = await self.client.post("/api/jobs", json=workflow())
+                self.assertEqual(response.status_code, 503)
+                self.assertNotIn("secret", response.text)
+        self.assertEqual(self.queue.recent(), [])
+
+    async def test_concurrent_api_calls_share_pool_and_shutdown_releases_it(self):
+        dsn = "host=unit-test dbname=jobs user=flowpilot"
+        driver = SimpleNamespace(PostgresQueue=Mock())
+        queue = driver.PostgresQueue.return_value
+        queue.recent.return_value = []
+        self.addCleanup(jobs.close_queue)
+        with patch.dict(os.environ, FLOWPILOT_QUEUE_DSN=dsn), \
+                patch.dict(sys.modules, {"leasequeue.postgres": driver}):
+            async with app.router.lifespan_context(app):
+                replies = await asyncio.gather(*(self.client.get("/api/jobs") for _ in range(8)))
+                self.assertEqual([r.json() for r in replies], [[]] * 8)
+                self.assertEqual({r.headers['X-Queue-Backend'] for r in replies}, {'PostgreSQL'})
+                driver.PostgresQueue.assert_called_once_with(dsn)
+                self.assertEqual(queue.recent.call_count, 8)
+                queue.close.assert_not_called()
+                queue.recent.side_effect = OSError("private driver error")
+                failure = await self.client.get("/api/jobs")
+                self.assertEqual(failure.status_code, 503)
+                self.assertNotIn("private", failure.text)
+                os.environ.pop("FLOWPILOT_QUEUE_DSN")
+                self.assertEqual((await self.client.get("/api/jobs")).status_code, 503)
+            queue.close.assert_called_once_with()
 
     async def test_retry_after_lost_receipt_returns_one_job(self):
         headers = {"Idempotency-Key": "lost-receipt-1"}
@@ -127,6 +173,7 @@ class JobTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.queue.get(job["id"])["result"], result)
         listing = await self.client.get("/api/jobs")
         self.assertEqual(listing.headers["cache-control"], "no-store")
+        self.assertEqual(listing.headers['X-Queue-Backend'], 'SQLite')
         self.assertEqual(listing.json(), [done])
         for secret in (body["input"], '"graph"', '"token"', '"payload"', '"value"'):
             self.assertNotIn(secret, listing.text)
@@ -280,3 +327,21 @@ class JobTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(cancelled.is_set())
         self.assertIsNone(self.timed.get(ids[0])["result"])
         self.assertEqual(self.timed.get(ids[1])["result"]["output"], "retrieved")
+
+
+class WorkerPoolTests(unittest.TestCase):
+    def test_failed_claim_closes_pool_and_hides_connection_details(self):
+        driver = SimpleNamespace(PostgresQueue=Mock())
+        queue = driver.PostgresQueue.return_value
+        queue.claim.side_effect = OSError("private driver error")
+        self.addCleanup(jobs.close_queue)
+        with patch.dict(os.environ, FLOWPILOT_PROVIDER="mock", FLOWPILOT_QUEUE_DSN="password=secret"), \
+                patch.dict(sys.modules, {"leasequeue.postgres": driver}), \
+                patch.object(sys, "argv", ["worker.py", "--once"]), \
+                patch.object(sys, "stderr", io.StringIO()) as errors, self.assertRaises(SystemExit) as exit:
+            worker.main()
+        self.assertEqual(exit.exception.code, 2)
+        self.assertIn("Local queue unavailable", errors.getvalue())
+        self.assertNotIn("secret", errors.getvalue())
+        self.assertNotIn("private", errors.getvalue())
+        queue.close.assert_called_once_with()

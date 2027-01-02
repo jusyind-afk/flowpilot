@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sqlite3
+from contextlib import asynccontextmanager
 from pathlib import Path
 from time import monotonic_ns
 
@@ -20,7 +21,16 @@ import jobs
 import providers
 import storage
 
-app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    try:
+        yield
+    finally:
+        await run_in_threadpool(jobs.close_queue)
+
+
+app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, lifespan=lifespan)
 MAX_BODY = 2 * 1024 * 1024
 LOCAL_HOST = re.compile(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::([1-9][0-9]{0,4}))?")
 
@@ -155,7 +165,9 @@ async def enqueue(request: Request):
 
 @app.get("/api/jobs")
 async def recent_jobs():
-    return await queue_response(lambda queue: [jobs.public(row) for row in queue.recent(limit=30)])
+    backend = 'PostgreSQL' if 'FLOWPILOT_QUEUE_DSN' in os.environ else 'SQLite'
+    return await queue_response(lambda queue: [jobs.public(row) for row in queue.recent(limit=30)],
+                                headers={'X-Queue-Backend': backend})
 
 
 @app.api_route("/api/jobs/{job_id}", methods=["GET", "DELETE"])

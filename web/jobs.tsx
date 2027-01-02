@@ -33,6 +33,8 @@ export function Jobs({provider,close,...editor}:EditorProps & {provider:string,c
       <pre>python -m uvicorn app:app --host 127.0.0.1 --port 8100 --no-proxy-headers</pre>
       <pre>python worker.py</pre>
       <p>{zh?'打开 http://127.0.0.1:8100/，确认显示「本地 · mock」。':'Open http://127.0.0.1:8100/ and check for “Local · mock”.'}</p>
+      <p>{zh?'队列默认使用 SQLite。想用两个执行器试试 PostgreSQL？':'The queue defaults to SQLite. Want to try PostgreSQL with two workers?'}{' '}
+        <a style={{color:'var(--green)'}} href={`https://github.com/jusyind-afk/flowpilot/blob/main/README${zh?'.zh-CN':''}.md#postgresql`}>{zh?'部署说明':'Setup guide'} ↗</a></p>
     </div>}
   </div>
 }
@@ -40,6 +42,7 @@ export function Jobs({provider,close,...editor}:EditorProps & {provider:string,c
 function Queue({graph,input,write,submission,setSubmission}:EditorProps){
   const zh=useContext(Chinese)
   const [jobs,setJobs]=useState<Job[]>()
+  const [backend,setBackend]=useState('')
   const [paused,pause]=useState(false),[refresh,reload]=useState(0)
   const manual=useRef(false)
   const [cancelling,setCancelling]=useState(false),[offline,setOffline]=useState(false)
@@ -69,7 +72,11 @@ function Queue({graph,input,write,submission,setSubmission}:EditorProps){
         const response=await fetch('/api/jobs',{signal,cache:'no-store'})
         if(!response.ok)throw Error()
         const rows:Job[]=await response.json()
-        if(!signal.aborted){setJobs(rows);setUpdated(new Date());setOffline(false)}
+        if(!signal.aborted){
+          const store=response.headers.get('X-Queue-Backend')
+          setBackend(store==='SQLite'||store==='PostgreSQL'?store:'')
+          setJobs(rows);setUpdated(new Date());setOffline(false)
+        }
       }catch{if(!signal.aborted)setOffline(true)}
       if(!signal.aborted&&!paused)timer=window.setTimeout(read,2000)
     }
@@ -133,13 +140,13 @@ function Queue({graph,input,write,submission,setSubmission}:EditorProps){
       <button disabled={pending} onClick={()=>setSubmission(undefined)}>{zh?'放弃重试':'Discard retry'}</button>
       <p>{zh?'放弃重试不会取消已提交的任务。':'Discarding does not cancel a submitted job.'}</p>
     </div>}
-    <p>{zh?'工作流、输入和结果保存在本地。请另开终端运行 ':'Workflow, input and results are stored locally. Run the worker separately: '}<code>python worker.py</code></p>
+    <p>{zh?'队列会保存工作流、输入和结果。非 Compose 用户请另开终端运行 ':'The queue stores workflows, inputs and outputs. Outside Compose, also run '}<code>python worker.py</code></p>
     <h4>{zh?'最近 30 个任务':'Latest 30 jobs'}</h4>
     <div className="poll">
       <button onClick={()=>pause(!paused)}>{paused?<Play/>:<Pause/>}{paused?(zh?'恢复更新':'Resume updates'):(zh?'暂停更新':'Pause updates')}</button>
       <button disabled={pending} onClick={()=>{setError(undefined);manual.current=true;reload(n=>n+1)}}><RefreshCw/>{zh?'刷新':'Refresh'}</button>
     </div>
-    <small>{paused?(zh?'已暂停更新':'Updates paused'):(zh?'每 2 秒更新':'Every 2 s')}{updated&&` · ${updated.toLocaleTimeString()}`}</small>
+    <small>{backend&&<b data-testid="queue-backend">{backend} · </b>}{paused?(zh?'已暂停更新':'Updates paused'):(zh?'每 2 秒更新':'Every 2 s')}{updated&&` · ${updated.toLocaleTimeString()}`}</small>
     {error&&<p role="alert">{messages[error]}</p>}
     {offline&&<p role="alert">{zh?'无法更新队列。请检查本地服务。':'Cannot refresh jobs. Check the local server.'}</p>}
     {!jobs?!offline&&!paused&&<p>{zh?'加载中…':'Loading…'}</p>:!jobs.length?<p>{zh?'还没有任务。将当前工作流加入队列。':'No jobs yet. Enqueue the current workflow to begin.'}</p>:<>

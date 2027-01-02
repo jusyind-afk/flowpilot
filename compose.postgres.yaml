@@ -1,0 +1,50 @@
+name: flowpilot-pg
+x-build: &build
+  context: .
+  args:
+    REQUIREMENTS: requirements-postgres.txt
+x-runtime: &runtime
+  build: *build
+  depends_on:
+    init:
+      condition: service_completed_successfully
+  environment:
+    FLOWPILOT_PROVIDER: mock
+    FLOWPILOT_QUEUE_DSN: host=db dbname=jobs user=job_runner
+    PGPASSWORD: ${FLOWPILOT_PG_PASSWORD:?Set a separate job_runner password}
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: jobs
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a database owner password}
+      FLOWPILOT_PG_PASSWORD: ${FLOWPILOT_PG_PASSWORD:?Set a separate job_runner password}
+    volumes:
+      - database:/var/lib/postgresql/data
+      - ./postgres-init.sql:/docker-entrypoint-initdb.d/01-runner.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "jobs"]
+      interval: 3s
+      timeout: 3s
+      retries: 25
+  init:
+    build: *build
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["python", "-m", "leasequeue.postgres"]
+    environment:
+      LEASEQUEUE_DSN: host=db dbname=jobs user=postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set a database owner password}
+  flowpilot:
+    <<: *runtime
+    ports:
+      - "127.0.0.1:8100:8100"
+    volumes:
+      - runs:/data
+  worker:
+    <<: *runtime
+    command: ["python", "worker.py", "--concurrency", "2"]
+volumes:
+  database:
+  runs:

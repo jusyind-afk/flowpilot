@@ -1,5 +1,5 @@
 anyio==4.14.0
 fastapi==0.138.0
 httpx==0.28.1
-leasequeue @ https://github.com/jusyind-afk/leasequeue/archive/16b59629fff3c63d3f484c85abecc42be68cdb64.zip
+leasequeue @ https://github.com/jusyind-afk/leasequeue/archive/d487d2d375ccf0dc8a68f8d1fe05a5c0193d1a1e.zip
 uvicorn==0.49.0
